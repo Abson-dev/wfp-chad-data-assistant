@@ -1,3 +1,3 @@
 """WFP Chad data assistant: answers questions from aggregate tables only."""
 
-__version__ = "0.9.5"
+__version__ = "0.9.6"

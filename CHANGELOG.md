@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.6 (2026-11-30)
+
+- **Changed:** the tables follow the merged file v17, where do-file 32 sets to missing the 46 girls' education counts of 1,000 or more (money amounts typed in a count).
+
 ## 0.9.5 (2026-11-29)
 
 - **Changed:** the tables follow the merged file v16, where do-file 31 converts the 2018 square-metre farm areas to hectares and adds `CrpHarvestUnitKg` and `CrpSoldUnitKg`, which say whether crop quantities can be read as kg.
