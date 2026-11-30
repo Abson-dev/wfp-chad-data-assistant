@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.8 (2026-11-30)
+
+- **Changed:** the 2021 PDM lacks 14 households given the ID of another household (different head and size); the instructions and the dashboard check now say so.
+
 ## 0.9.7 (2026-11-30)
 
 - **Changed:** the tables follow the merged file v18, where do-file 33 links each survey to the Cadre Harmonisé analysis of its season (8,993 households change phase).
