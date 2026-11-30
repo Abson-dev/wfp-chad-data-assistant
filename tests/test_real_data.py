@@ -54,7 +54,7 @@ def test_original_against_merged_on_the_real_tables(rows):
 
 def test_the_dropped_workbook_variables_are_back_in_v10(rows):
     v = pd.read_csv(tools.DATA / "variables.csv")
-    assert len(v) == 775 and {"RESPAge", "RESPSex", "RESPConsent", "SCIEvolRessSociales", "DebutAssistance"} <= set(v["variable"])
+    assert len(v) == 776 and {"RESPAge", "RESPSex", "RESPConsent", "SCIEvolRessSociales", "DebutAssistance"} <= set(v["variable"])
     ov = pd.read_csv(tools.DATA / "original_vs_merged.csv")
     assert not (ov["status"] == "Not in the merged file").any()
     t, _ = rows(tools.compare_original, variable="MigrationEmploi")

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.7 (2026-11-30)
+
+- **Changed:** the tables follow the merged file v18, where do-file 33 links each survey to the Cadre Harmonisé analysis of its season (8,993 households change phase).
+
 ## 0.9.6 (2026-11-30)
 
 - **Changed:** the tables follow the merged file v17, where do-file 32 sets to missing the 46 girls' education counts of 1,000 or more (money amounts typed in a count).
