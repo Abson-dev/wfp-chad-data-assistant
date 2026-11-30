@@ -14,7 +14,7 @@ APP = Path(os.environ.get("WFP_DASHBOARD_APP", b.DEFAULT_APP))
 
 def test_real_tables_are_not_labelled_synthetic():
     info = tools.build_info()
-    assert not info.get("synthetic") and info["households"] == 17255
+    assert not info.get("synthetic") and info["households"] == 17269
 
 
 def test_national_figures_match_the_dashboard():
@@ -38,7 +38,7 @@ def test_the_coping_defects_are_fixed_in_v9():
 
 def test_rounds_and_series():
     r = pd.read_csv(tools.DATA / "rounds.csv")
-    assert len(r) == 10 and r["final_rows"].sum() == 17255
+    assert len(r) == 10 and r["final_rows"].sum() == 17269
     assert set(r.loc[r["survey"] == "PDM", "series"]) == {"Lean season"}
 
 

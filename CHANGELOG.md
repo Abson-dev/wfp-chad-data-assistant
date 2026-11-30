@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.9 (2026-11-30)
+
+- **Changed:** the tables follow the merged file v19, which restores 14 households of the 2021 PDM dropped as duplicates (17,269 households; 800 in the 2021 PDM).
+
 ## 0.9.8 (2026-11-30)
 
 - **Changed:** the 2021 PDM lacks 14 households given the ID of another household (different head and size); the instructions and the dashboard check now say so.
