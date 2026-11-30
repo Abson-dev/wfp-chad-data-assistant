@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.5 (2026-11-29)
+
+- **Changed:** the tables follow the merged file v16, where do-file 31 converts the 2018 square-metre farm areas to hectares and adds `CrpHarvestUnitKg` and `CrpSoldUnitKg`, which say whether crop quantities can be read as kg.
+
 ## 0.9.4 (2026-11-27)
 
 - **Changed:** the tables follow the merged file v15, where do-file 30 reads the 2019 Annual coping answers on the scale of the analysts' variables (emergency coping 14.6%, not 23.6%); the round is no longer flagged.
