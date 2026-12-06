@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed (provisional rule):** in a round where a cost by intervention is hidden, the round's intervention, capacity and total cost means are hidden too, in `get_household_costs` by round and by region and in the mean of a cost variable given by `describe_variable`: with the totals that are shown, they could give back or bound the hidden one. The build and the tool apply it, with a caution. The rule is provisional until the data owner confirms it.
 - **Fixed:** small cost cells per household are better protected: when a cost of fewer than 30 households or recipients is hidden, its total and its count of recipients are hidden too, and community costs by asset type follow the same threshold (`wfp_agent/small_cells.py`, applied by the build and again by the tool).
 - **Fixed:** `trace_variable` no longer sends the range of a raw column, whose ends are single households' values; the build drops it.
 - **Changed:** stricter figure check. Only the tool results of the current question are sources: a figure found only in the question, an earlier answer or the instructions is reported apart. Numbers such as "45.9pp", "2.5M" or "1.2 bn", groups of thousands, ambiguous numbers such as "12,000", signs, percentages, and small numbers or years that count something are read more carefully, and the web app and `ask.py` say how many figures were not checked.

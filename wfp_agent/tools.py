@@ -128,6 +128,8 @@ HIDDEN_REGIONS = "{n} regional cell(s) hidden: fewer than 30 households."
 HIDDEN_SMALL = "Counts under 5 households are hidden."
 HIDDEN_COSTS = ("Cost cells of fewer than {n} households or recipients are hidden, with their totals and counts of "
                 "recipients.")
+HIDDEN_ROUND_MEANS = ("In a round where a cost by intervention is hidden, the round's intervention, capacity and total cost "
+                      "means are hidden too, since they would give it back (provisional rule).")
 ASSOCIATION = "A correlation between regions is a descriptive association: not causation, not a household result."
 QUOTED_CAUTION = ("Text quoted from WFP's published documents: WFP's statement, to be cited with its title and page, "
                   "not a result of the survey data.")
@@ -539,6 +541,7 @@ def get_household_costs(view: str = "by_round", round_id: str = "", keyword: str
     min_cell = small_cells.threshold(build_info().get("min_cell"))
     if name in small_cells.RULES:  # again here, for tables built before the rule
         t = small_cells.RULES[name](t, min_cell)
+    t = small_cells.protect_round_means(name, t, _table("cost_household_items.csv"), min_cell)
     if round_id and "round_id" in t.columns:
         rid = _round_ids(round_id)
         t = t[t["round_id"].isin(rid)]
@@ -552,7 +555,9 @@ def get_household_costs(view: str = "by_round", round_id: str = "", keyword: str
     head = ("# Costs per household come from IFPRI's community and household templates and WFP's cost data (merging repository, "
             "costs/). XAF. Unweighted. See the cost rules in your instructions.\n")
     hidden = "suppressed" in t.columns and bool(t["suppressed"].fillna(False).astype(bool).any())
-    return _result(t, call, title, head, [HIDDEN_COSTS.format(n=min_cell)] if hidden else [])
+    means = "round_means_hidden" in t.columns and bool(t["round_means_hidden"].fillna(False).astype(bool).any())
+    return _result(t, call, title, head, [*([HIDDEN_COSTS.format(n=min_cell)] if hidden else []),
+                                          *([HIDDEN_ROUND_MEANS] if means else [])])
 
 
 @beta_tool
@@ -717,6 +722,12 @@ def describe_variable(variable: str, round_id: str = "") -> str:
     else:
         t = _table("variable_numeric.csv")
         t = t[t["variable"] == name][["round_id", "answered", "mean", "p10", "median", "p90"]]
+        # The mean of a cost variable, times its answers, is a sum of costs: hidden in a round where a cost by
+        # intervention is hidden, as the round means of get_household_costs are.
+        if name in _cost_variables():
+            hidden = small_cells.rounds_with_hidden_items(_table("cost_household_items.csv"),
+                                                          small_cells.threshold(build_info().get("min_cell")))
+            t = small_cells.hide_round_means(t, hidden, ("mean",))
     if rid:
         t = t[t["round_id"].isin(rid)]
     cov = _table("variable_coverage.csv")
@@ -724,7 +735,16 @@ def describe_variable(variable: str, round_id: str = "") -> str:
     t = t.merge(cov, on="round_id", how="left")
     head = f"# {name}: {m['label'].iloc[0]} ({m['family'].iloc[0]}, {kind}). Value labels: {m['value_labels'].iloc[0]}\n"
     hidden = "suppressed" in t.columns and bool(t["suppressed"].fillna(False).astype(bool).any())
-    return _result(t, call, f"{name} by round", head, [HIDDEN_SMALL] if hidden else [])
+    means = "round_means_hidden" in t.columns and bool(t["round_means_hidden"].fillna(False).astype(bool).any())
+    return _result(t, call, f"{name} by round", head, [*([HIDDEN_SMALL] if hidden else []), *([HIDDEN_ROUND_MEANS] if means else [])])
+
+
+def _cost_variables() -> set[str]:
+    """The cost variables of the merged file (their dictionary, from the merging repository's costs/ folder)."""
+    try:
+        return set(_table("cost_variables.csv")["variable"].astype(str))
+    except FileNotFoundError:
+        return set()
 
 
 @beta_tool
