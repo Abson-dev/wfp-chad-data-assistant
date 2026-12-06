@@ -84,6 +84,14 @@ def _table(name: str) -> pd.DataFrame:
     return _read(DATA / name)
 
 
+def _protected(name: str) -> pd.DataFrame:
+    """A table with the complementary hiding of small_cells (a lone hidden cell is hidden with one more, and hidden cells
+    have no count), applied here again for tables built before the rule."""
+    t = _table(name)
+    parts = _table(small_cells.PARENTS[name][0]) if name in small_cells.PARENTS else None
+    return small_cells.protect_complements(name, t, parts, small_cells.threshold(build_info().get("min_cell")))
+
+
 @cache
 def _read(path: Path) -> pd.DataFrame:
     if not path.exists():
@@ -124,8 +132,12 @@ def _result(df: pd.DataFrame, call: dict, title: str, head: str = "", cautions: 
 DEMO_CAUTION = "SYNTHETIC DEMO DATA: every value is invented."
 NO_TEST = "A change between rounds is a difference between two samples: no panel, no significance test."
 OTHER_SERIES = "Different series ({a}: {sa}; {b}: {sb}): not comparable as a trend."
-HIDDEN_REGIONS = "{n} regional cell(s) hidden: fewer than 30 households."
+HIDDEN_REGIONS = "{n} regional cell(s) hidden: fewer than 30 households, or hidden with such a cell."
 HIDDEN_SMALL = "Counts under 5 households are hidden."
+HIDDEN_ASSISTANCE = "Regional shares of fewer than 30 households answering are hidden."
+# The complementary hiding of small_cells (provisional rule).
+HIDDEN_WITH = ("A hidden cell that would be the only one of its group is hidden with the next smallest, so that it cannot be "
+               "worked out from the total and the other figures; hidden cells have no household count (provisional rule).")
 HIDDEN_COSTS = ("Cost cells of fewer than {n} households or recipients are hidden, with their totals and counts of "
                 "recipients.")
 HIDDEN_ROUND_MEANS = ("In a round where a cost by intervention is hidden, the round's intervention, capacity and total cost "
@@ -161,9 +173,18 @@ def _flag_cautions(t: pd.DataFrame) -> list[str]:
 
 
 def _hidden_regions(t: pd.DataFrame) -> list[str]:
-    """How many regional cells of these rows are hidden for having fewer than 30 households."""
+    """How many regional cells of these rows are hidden: fewer than 30 households, or hidden with such a cell."""
     n = int(t[(t["breakdown"] == "region") & t["suppressed"].fillna(False).astype(bool)].shape[0])
-    return [HIDDEN_REGIONS.format(n=n)] if n else []
+    return [HIDDEN_REGIONS.format(n=n), *_hidden_with()] if n else []
+
+
+def _hidden_with() -> list[str]:
+    """The caution of the complementary hiding, when it applies."""
+    return [HIDDEN_WITH] if small_cells.complementary_on() else []
+
+
+def _any_hidden(t: pd.DataFrame) -> bool:
+    return "suppressed" in t.columns and bool(t["suppressed"].fillna(False).astype(bool).any())
 
 
 @cache
@@ -238,7 +259,8 @@ def list_rounds() -> str:
 def get_indicator(indicator: str, breakdown: str = "national", rounds: str = "", groups: str = "") -> str:
     """Get an indicator by round: the value as merged, the value with the dashboard's indicative corrections,
     households, and whether the cell is flagged for a known defect (with the reason). Unweighted estimates over
-    the households surveyed. Empty values: not asked in that round, or a regional cell under 30 households.
+    the households surveyed. Empty values: not asked in that round, or a hidden regional cell (suppressed: under 30
+    households, or hidden with such a cell so that it cannot be worked out; no household count).
 
     Args:
         indicator: Indicator id from list_indicators, e.g. fcs_pb.
@@ -252,7 +274,7 @@ def get_indicator(indicator: str, breakdown: str = "national", rounds: str = "",
         return UNKNOWN.format(indicator)
     if breakdown not in ("national", "region"):
         return "breakdown must be national or region."
-    t = _table("indicators.csv")
+    t = _protected("indicators.csv")
     t = t[(t["indicator"] == indicator) & (t["breakdown"] == breakdown)]
     if rid := _round_ids(rounds):
         t = t[t["round_id"].isin(rid)]
@@ -316,7 +338,7 @@ def indicator_profile(indicator: str, col: str = "as_merged") -> dict | None:
     the change since the previous round of the same series; and, for the last two rounds of each series, the regional
     changes split into the regions that moved towards the better end (first) and towards the worse end (second)."""
     info = _table("indicator_catalog.csv").set_index("id").loc[indicator]
-    t = _table("indicators.csv")
+    t = _protected("indicators.csv")
     t = t[t["indicator"] == indicator]
     order = {r: i for i, r in enumerate(_table("rounds.csv")["round_id"])}
     nat = t[(t["breakdown"] == "national")].dropna(subset=[col]).copy()
@@ -367,7 +389,7 @@ def compare_rounds(indicator: str, round_a: str, round_b: str, breakdown: str = 
     ra, rb = _round_ids(round_a), _round_ids(round_b)
     if len(ra) != 1 or len(rb) != 1:
         return "Give exactly one round for round_a and one for round_b, e.g. R08 and R10."
-    t = _table("indicators.csv")
+    t = _protected("indicators.csv")
     t = t[(t["indicator"] == indicator) & (t["breakdown"] == breakdown)]
     x, y = t[t["round_id"] == ra[0]].set_index("group"), t[t["round_id"] == rb[0]].set_index("group")
     if x[col].isna().all() or y[col].isna().all():
@@ -404,7 +426,7 @@ def rank_regions(indicator: str, round_id: str, figures: str = "as_merged") -> s
     rid = _round_ids(round_id)
     if len(rid) != 1:
         return "Give exactly one round, e.g. R10."
-    t = _table("indicators.csv")
+    t = _protected("indicators.csv")
     t = t[(t["indicator"] == indicator) & (t["round_id"] == rid[0])]
     nat = t[t["breakdown"] == "national"][col]
     reg = t[t["breakdown"] == "region"].dropna(subset=[col])
@@ -414,7 +436,7 @@ def rank_regions(indicator: str, round_id: str, figures: str = "as_merged") -> s
     out["all_surveyed"] = float(nat.iloc[0])
     out["gap"] = out["value"] - out["all_surveyed"]
     suppressed = int(t[(t["breakdown"] == "region") & t["suppressed"]].shape[0])
-    head = f"# {suppressed} region(s) suppressed (under 30 households).\n" if suppressed else ""
+    head = f"# {suppressed} region(s) hidden (under 30 households, or hidden with such a region).\n" if suppressed else ""
     # The flags of the regional rows and of the all-surveyed row the gaps are measured against.
     return _result(out.sort_values("value", ascending=False), call, f"{indicator} by region, {rid[0]}", head,
                    _hidden_regions(t) + _flag_cautions(pd.concat([t[t["breakdown"] == "national"], reg])))
@@ -440,7 +462,7 @@ def relate_indicators(indicator_x: str, indicator_y: str, round_id: str) -> str:
     rid = _round_ids(round_id)
     if len(rid) != 1:
         return "Give exactly one round, e.g. R10."
-    t = _table("indicators.csv")
+    t = _protected("indicators.csv")
     t = t[(t["breakdown"] == "region") & (t["round_id"] == rid[0])]
 
     def values_of(i: str) -> pd.DataFrame:
@@ -469,13 +491,13 @@ def get_assistance(variable: str = "", round_id: str = "", breakdown: str = "nat
     call = _log("get_assistance", variable=variable, round_id=round_id, breakdown=breakdown)
     if not variable:
         return _result(_table("interventions.csv"), call, "WFP interventions in the merged file")
-    t = _table("assistance_by_round.csv" if breakdown == "national" else "assistance_by_region.csv")
+    t = _protected("assistance_by_round.csv" if breakdown == "national" else "assistance_by_region.csv")
     t = t[t["variable"].str.lower() == variable.strip().lower()]
     if t.empty:
         return f"Unknown intervention '{variable}'. Call get_assistance with no variable for the list."
     if rid := _round_ids(round_id):
         t = t[t["round_id"].isin(rid)]
-    return _result(t, call, f"Households reporting {variable}")
+    return _result(t, call, f"Households reporting {variable}", "", [HIDDEN_ASSISTANCE, *_hidden_with()] if _any_hidden(t) else [])
 
 
 @beta_tool
@@ -542,6 +564,8 @@ def get_household_costs(view: str = "by_round", round_id: str = "", keyword: str
     if name in small_cells.RULES:  # again here, for tables built before the rule
         t = small_cells.RULES[name](t, min_cell)
     t = small_cells.protect_round_means(name, t, _table("cost_household_items.csv"), min_cell)
+    parts = _table(small_cells.PARENTS[name][0]) if name in small_cells.PARENTS else None
+    t = small_cells.protect_complements(name, t, parts, min_cell)
     if round_id and "round_id" in t.columns:
         rid = _round_ids(round_id)
         t = t[t["round_id"].isin(rid)]
@@ -557,6 +581,7 @@ def get_household_costs(view: str = "by_round", round_id: str = "", keyword: str
     hidden = "suppressed" in t.columns and bool(t["suppressed"].fillna(False).astype(bool).any())
     means = "round_means_hidden" in t.columns and bool(t["round_means_hidden"].fillna(False).astype(bool).any())
     return _result(t, call, title, head, [*([HIDDEN_COSTS.format(n=min_cell)] if hidden else []),
+                                          *(_hidden_with() if hidden and name == "cost_household_region.csv" else []),
                                           *([HIDDEN_ROUND_MEANS] if means else [])])
 
 
@@ -663,21 +688,29 @@ def compare_original(variable: str = "", round_id: str = "") -> str:
         return f"No comparison for '{variable}'. Similar names: {near}. Identifiers, places and GPS are not compared."
     name = rows["variable"].iloc[0]
     if len(rid) == 1:
-        codes = _table("original_vs_merged_codes.csv")
+        codes = _protected("original_vs_merged_codes.csv")
         codes = codes[(codes["variable"] == name) & (codes["round_id"] == rid[0])]
         stat = rows[rows["round_id"] == rid[0]]
         st = stat["status"].iloc[0] if len(stat) else "not compared in this round"
         if codes.empty:
             return (f"No code table for {name} in {rid[0]} (status: {st}): it is not coded with value labels there, or it "
                     "has more than 40 values. Call compare_original with the variable alone for its statistics.")
-        head = (f"# {name}, {rid[0]}: status {st}. One row per pair of raw code and merged code; households blank under 5; "
-                "same_code False = recoded.\n")
+        head = (f"# {name}, {rid[0]}: status {st}. One row per pair of raw code and merged code; households blank under 5, "
+                "or hidden with such a pair; same_code False = recoded.\n")
         cols = ["raw_code", "raw_label", "merged_code", "merged_label", "households", "pct_of_raw_code", "same_code"]
         return _result(codes[cols], call, f"How the codes of {name} were merged, {rid[0]}", head,
-                       [HIDDEN_SMALL] if codes["households"].isna().any() else [])
+                       [HIDDEN_SMALL, *_hidden_with()] if codes["households"].isna().any() else [])
     out = rounds.merge(rows, on="round_id")
+    # The mean of a cost variable, times its answers, is a sum of costs: hidden in a round where a cost by intervention
+    # is hidden, as in describe_variable. Cost variables are built in the merge and should not be compared here; this
+    # holds if one ever is.
+    if name in _cost_variables():
+        hidden_rounds = small_cells.rounds_with_hidden_items(_table("cost_household_items.csv"),
+                                                             small_cells.threshold(build_info().get("min_cell")))
+        out = small_cells.hide_round_means(out, hidden_rounds, ("raw_mean", "merged_mean"))
     if rid:
         out = out[out["round_id"].isin(rid)]
+    means = "round_means_hidden" in out.columns and bool(out["round_means_hidden"].any())
     cols = ["round_id", "round", "raw_column", "raw_answered", "merged_answered", "raw_mean", "merged_mean", "raw_median",
             "merged_median", "pct_same", "status"]
     cols += [c for c in ("note",) if c in out.columns]  # why a variable is left out, or its name in the merged file
@@ -693,7 +726,8 @@ def compare_original(variable: str = "", round_id: str = "") -> str:
                  + "; ".join(f"{r.round_id} {r.raw_label}"
                              + (f" ({int(r.households)})" if pd.notna(r.households) else "") + f": {r.reason}"
                              for r in lost.itertuples()) + "\n")
-    return _result(out[cols], call, f"{name}: original against merged", head, [HIDDEN_SMALL] if hidden else [])
+    return _result(out[cols], call, f"{name}: original against merged", head,
+                   [*([HIDDEN_SMALL] if hidden else []), *([HIDDEN_ROUND_MEANS] if means else [])])
 
 
 @beta_tool
@@ -717,7 +751,7 @@ def describe_variable(variable: str, round_id: str = "") -> str:
     if kind == "hidden":
         return f"{name} is an identifying column (ID, village, GPS, dates): only its completeness is available."
     if kind == "categorical":
-        t = _table("variable_values.csv")
+        t = _protected("variable_values.csv")
         t = t[t["variable"] == name][["round_id", "value", "label", "households", "answered", "pct", "suppressed"]]
     else:
         t = _table("variable_numeric.csv")
@@ -736,7 +770,8 @@ def describe_variable(variable: str, round_id: str = "") -> str:
     head = f"# {name}: {m['label'].iloc[0]} ({m['family'].iloc[0]}, {kind}). Value labels: {m['value_labels'].iloc[0]}\n"
     hidden = "suppressed" in t.columns and bool(t["suppressed"].fillna(False).astype(bool).any())
     means = "round_means_hidden" in t.columns and bool(t["round_means_hidden"].fillna(False).astype(bool).any())
-    return _result(t, call, f"{name} by round", head, [*([HIDDEN_SMALL] if hidden else []), *([HIDDEN_ROUND_MEANS] if means else [])])
+    return _result(t, call, f"{name} by round", head, [*([HIDDEN_SMALL, *_hidden_with()] if hidden else []),
+                                                       *([HIDDEN_ROUND_MEANS] if means else [])])
 
 
 def _cost_variables() -> set[str]:

@@ -213,6 +213,13 @@ def build(app: Path, out: Path, demo: bool = False, catalogue_csv: Path | None =
         items = pd.read_csv(tmp / "cost_household_items.csv")
         for name in small_cells.ROUND_MEANS:
             small_cells.protect_round_means(name, pd.read_csv(tmp / name), items, min_cell).to_csv(tmp / name, index=False)
+        # A lone hidden cell next to its total would come back by difference: one more cell is hidden with it, hidden
+        # cells lose their counts, and a total equal to a hidden cell is hidden (provisional rule, limits.json).
+        for name, (parts, _) in small_cells.PARENTS.items():
+            small_cells.protect_complements(name, pd.read_csv(tmp / name), pd.read_csv(tmp / parts), min_cell).to_csv(tmp / name, index=False)
+        for name in small_cells.COMPLEMENTS:
+            if name != "indicators.csv":  # written below
+                small_cells.protect_complements(name, pd.read_csv(tmp / name), min_cell=min_cell).to_csv(tmp / name, index=False)
         rounds = pd.read_csv(app_data / "rounds.csv").rename(columns={"round": "round_no"}).rename(columns={"label": "round"})
         rounds[ROUND_COLS].to_csv(tmp / "rounds.csv", index=False)
         catalogue_path = tmp / "indicator_catalog.csv"
@@ -221,7 +228,8 @@ def build(app: Path, out: Path, demo: bool = False, catalogue_csv: Path | None =
         else:
             export_catalogue(app, catalogue_path)
         catalogue = pd.read_csv(catalogue_path)
-        indicators_long(app_data, catalogue, rounds, pd.read_csv(app_data / "flags.csv")).to_csv(tmp / "indicators.csv", index=False)
+        indicators = indicators_long(app_data, catalogue, rounds, pd.read_csv(app_data / "flags.csv"))
+        small_cells.protect_complements("indicators.csv", indicators, min_cell=min_cell).to_csv(tmp / "indicators.csv", index=False)
         for cfg in ("issues.csv", "modules.csv", "interventions.csv"):
             shutil.copy(app / "config" / cfg, tmp / cfg)
         for name, new in COST_RULES.items():

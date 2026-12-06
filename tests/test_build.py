@@ -92,8 +92,14 @@ def test_every_indicator_is_in_the_catalogue():
 
 def test_regional_cells_under_the_threshold_are_empty():
     ind = pd.read_csv(tools.DATA / "indicators.csv")
-    small = ind[(ind["breakdown"] == "region") & (ind["households"] < tools.build_info()["min_cell"])]
+    reg = ind[ind["breakdown"] == "region"]
+    small = reg[reg["households"] < tools.build_info()["min_cell"]]
     assert small["as_merged"].isna().all() and small["with_corrections"].isna().all()
+    # A cell with a value has a count at the threshold or above; a hidden cell has neither value nor count.
+    shown = reg[reg["as_merged"].notna() | reg["with_corrections"].notna()]
+    assert (shown["households"].dropna() >= tools.build_info()["min_cell"]).all()
+    hidden = reg[reg["suppressed"].astype(bool)]
+    assert hidden[["as_merged", "with_corrections", "households"]].isna().all().all()
 
 
 @demo_only

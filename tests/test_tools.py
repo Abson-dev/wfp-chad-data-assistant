@@ -56,9 +56,12 @@ def test_region_filter_ignores_accents(rows):
 
 def test_small_regions_are_suppressed(rows):
     t, _ = rows(tools.get_indicator, indicator="fcs_pb", breakdown="region")
-    small = t[t["households"] < 30]
-    assert len(small) and small["as_merged"].isna().all() and small["suppressed"].all()
-    assert not t.loc[t["households"] >= 30, "suppressed"].any()
+    # The demo's small region is hidden in every round, with the next smallest region, and neither has a count.
+    hidden = t[t["suppressed"]]
+    assert len(hidden) and hidden["as_merged"].isna().all() and hidden["households"].isna().all()
+    assert (hidden.groupby("round_id").size() == 2).all() and "Ennedi Est" in set(hidden["group"])
+    shown = t[~t["suppressed"]]
+    assert (shown["households"] >= 30).all() and shown["as_merged"].notna().all()
 
 
 def test_compare_rounds_warns_across_series(rows):
