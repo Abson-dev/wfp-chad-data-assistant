@@ -1,0 +1,12 @@
+{
+  "note": "To fill by the owner before a paid run, from the provider's current price list. Prices per million tokens, in the currency below. Leave a model out (or a price null) and the report gives token counts only, with no cost.",
+  "currency": "USD",
+  "models": {
+    "example-model-id (to fill)": {
+      "input_per_mtok": null,
+      "output_per_mtok": null,
+      "cache_read_per_mtok": null,
+      "cache_write_per_mtok": null
+    }
+  }
+}
