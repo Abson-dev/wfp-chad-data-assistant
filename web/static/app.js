@@ -124,12 +124,26 @@
     return p;
   }
 
+  // The cautions of all the tool results of the question (wfp_agent/tools.py), from the server: shown whatever the
+  // model wrote and whether or not it published a table.
+  function cautions(entry) {
+    const list = entry.cautions || [];
+    if (!list.length) return null;
+    const box = el("div", "cautions");
+    box.setAttribute("role", "note");
+    box.append(el("p", "cautions-title", "Read with care (from the tool results, whatever the answer says)"));
+    const ul = el("ul");
+    list.forEach((c) => ul.append(el("li", "", c)));
+    box.append(ul);
+    return box;
+  }
+
   // Everything behind an answer, to audit or rebuild it: question, answer, tool calls and what they returned, model and data version.
   function traceButton(entry) {
     const b = el("button", "trace", "Download the trace (JSON)");
     b.type = "button";
     b.onclick = () => download(`WFP_Chad_trace_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "")}.json`,
-      JSON.stringify({ question: entry.question, answer: entry.text, grounding: entry.grounding, provenance: entry.provenance,
+      JSON.stringify({ question: entry.question, answer: entry.text, grounding: entry.grounding, cautions: entry.cautions || [], provenance: entry.provenance,
         tool_calls: entry.tool_calls, tool_outputs: entry.tool_outputs, published: entry.published }, null, 2), "application/json");
     return b;
   }
@@ -199,6 +213,8 @@
         }
         a.append(r);
       }
+      const k = cautions(entry);
+      if (k) a.append(k);
       const g = grounding(entry);
       if (g) a.append(g);
       a.append(sources(entry));

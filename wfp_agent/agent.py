@@ -41,6 +41,9 @@ class Answer:
     # What produced the answer: model, effort and the version of the data, for the downloadable trace.
     provenance: dict = field(default_factory=dict)
     tool_outputs: list[str] = field(default_factory=list)
+    # The cautions of all of this question's tool results (tools.question_cautions), shown under the answer by the
+    # server whatever the model wrote and whether or not it published a table.
+    cautions: list[str] = field(default_factory=list)
 
 
 class WfpAgent:
@@ -81,7 +84,7 @@ class WfpAgent:
                 break
 
         if last is None:
-            return Answer("No response from the model.")
+            return Answer("No response from the model.", cautions=tools.question_cautions())
         if last.stop_reason == "refusal":
             text, refused = "The model declined this request.", True
         else:
@@ -104,7 +107,7 @@ class WfpAgent:
         if published:
             published = {**published, "dashboard": tools.dashboard_link(published["source"]["tool"])}
         return Answer(text, list(tools.TRACE), n_in, n_out, refused, published, checked, provenance(),
-                      list(tools.OUTPUTS))
+                      list(tools.OUTPUTS), tools.question_cautions())
 
     def reset(self) -> None:
         self.history.clear()

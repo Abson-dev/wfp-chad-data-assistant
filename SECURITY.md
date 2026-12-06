@@ -24,4 +24,4 @@ Please report a vulnerability, or any survey data you find in this repository, p
 - **The per-address limit needs a trusted proxy** to be meaningful behind one, since every request then comes from the proxy's address.
 - **HTTPS is not included.** Put it in front of any server reachable from a network.
 - **Text in the data is trusted.** Question and value labels come from the survey files and reach the model as data. The tools are read-only, which limits what a misleading label could do.
-- **Answers can be wrong.** Check the sources under each answer before using a figure.
+- **Answers can be wrong.** Check the sources under each answer before using a figure. The cautions listed under an answer come from the tools, not from the model; an answer without them is not cleared of them.
