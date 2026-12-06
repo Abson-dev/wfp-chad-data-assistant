@@ -416,6 +416,11 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     if a.dry_run and a.data == "real":
         p.error("a dry run uses the demo tables only")
+    if a.baseline and not a.dry_run:
+        from wfp_agent.agent import PROVIDER
+
+        if PROVIDER.provider != "anthropic":
+            p.error("--baseline asks the Anthropic API directly: it needs WFP_AGENT_PROVIDER=anthropic")
     demo = a.dry_run or a.data == "demo" or (a.list and a.data is None)
     thresholds = json.loads(THRESHOLDS.read_text(encoding="utf-8"))
     defaults = thresholds.get("default_tolerance", {})
@@ -455,15 +460,19 @@ def main(argv: list[str] | None = None) -> int:
 def run(a, qs, at, mt, expected, dash, demo, thresholds, defaults) -> int:
     from scripted_eval_model import ScriptedEvalClient
 
-    from wfp_agent import __version__, tools
-    from wfp_agent.agent import EFFORT, MODEL, SYSTEM, WfpAgent
+    from wfp_agent import __version__, llm, tools
+    from wfp_agent.agent import EFFORT, MODEL, PROVIDER, SYSTEM, WfpAgent
 
     model = "scripted" if a.dry_run else MODEL
     prices, currency = prices_for(model)
     snippets = instruction_snippets(SYSTEM)
 
     def agent_for(turns: list[tuple[str, str]]) -> WfpAgent:
-        return WfpAgent(client=ScriptedEvalClient(turns)) if a.dry_run else WfpAgent()  # fresh conversation
+        """A fresh conversation: the configured provider (WFP_AGENT_PROVIDER), or the scripted model of a dry run,
+        which stands in for the Anthropic client whatever provider is configured."""
+        if a.dry_run:
+            return WfpAgent(provider=llm.AnthropicProvider(llm.config({}), client=ScriptedEvalClient(turns)))
+        return WfpAgent()
 
     def usage_of(*answers) -> dict:
         u = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
@@ -539,7 +548,7 @@ def run(a, qs, at, mt, expected, dash, demo, thresholds, defaults) -> int:
     except FileNotFoundError:
         info = {}
     now = datetime.now()
-    rep = {"date": now.isoformat(timespec="seconds"), "dry_run": a.dry_run, "model": model, "provider": "scripted" if a.dry_run else "anthropic",
+    rep = {"date": now.isoformat(timespec="seconds"), "dry_run": a.dry_run, "model": model, "provider": "scripted" if a.dry_run else PROVIDER.provider,
            "effort": EFFORT, "agent_version": __version__, "git": git_state(), "data_mode": "demo" if demo else "real",
            "data": {k: info.get(k) for k in ("merged_file", "built_at", "synthetic") if k in info},
            "thresholds_status": thresholds.get("status"), "thresholds_set_on": thresholds.get("set_on"), "scores": sc,

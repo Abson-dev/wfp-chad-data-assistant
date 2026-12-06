@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import anthropic  # noqa: E402
 
-from wfp_agent import tools  # noqa: E402
+from wfp_agent import llm, tools  # noqa: E402
 from wfp_agent.agent import MODEL, WfpAgent  # noqa: E402
 
 
@@ -61,10 +61,15 @@ def main() -> int:
     except anthropic.AnthropicError as e:
         print(f"Could not create the API client: {e}\nSet ANTHROPIC_API_KEY or run `ant auth login`.")
         return 1
+    except llm.ProviderError as e:  # the provider's configuration (README, "Model provider")
+        print(e)
+        return 1
 
     def run(q: str) -> None:
         try:
             show(agent.ask(q), a.sources)
+        except llm.ProviderError as e:  # a local or other model server
+            print(e)
         except anthropic.AuthenticationError:
             print("Authentication failed: check ANTHROPIC_API_KEY.")
         except anthropic.RateLimitError:

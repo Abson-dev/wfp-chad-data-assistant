@@ -27,20 +27,34 @@ def parse_calls(reference: str) -> list[tuple[str, dict]]:
 
 
 class ScriptedEvalClient:
-    """Answers each question of one conversation in turn: `turns` is a list of (reference calls, answer text)."""
+    """Answers each question of one conversation in turn: `turns` is a list of (reference calls, answer text).
+
+    It stands in for the Anthropic client's `beta.messages.create`: each call returns the next reference call of the
+    current question as a tool call, which the agent's own loop runs through the real tools, then the answer. "$LAST"
+    in an argument is the result id of the last tool result that gave one. A reference call that the tools reject
+    stops the dry run, so a recipe that cannot run is never graded as if it had."""
 
     def __init__(self, turns: list[tuple[str, str]]):
         self.turns = list(turns)
-        self.beta = NS(messages=NS(tool_runner=self.tool_runner))
+        self.current: tuple[str, str] = ("", "No scripted answer.")
+        self.beta = NS(messages=NS(create=self.create))
 
-    def tool_runner(self, **kw):
-        reference, answer = self.turns.pop(0) if self.turns else ("", "No scripted answer.")
-        by_name = {t.name: t for t in kw["tools"]}
-        last = ""
-        for name, args in parse_calls(reference):
-            args = {k: (last if v == "$LAST" else v) for k, v in args.items()}
-            out = by_name[name].call(args)
-            if out.startswith("result_id:"):
-                last = out.split()[1]
-            yield NS(content=[], stop_reason="tool_use", usage=NS(**USAGE))
-        yield NS(content=[NS(type="text", text=answer)], stop_reason="end_turn", usage=NS(**USAGE))
+    def create(self, **kw):
+        messages = kw["messages"]
+        question = max(i for i, m in enumerate(messages) if isinstance(m["content"], str))
+        results = [b for m in messages[question + 1:] if m["role"] == "user" for b in m["content"]]
+        if not results:  # a new question of the conversation
+            self.current = self.turns.pop(0) if self.turns else ("", "No scripted answer.")
+        for r in results:
+            if r.get("is_error"):
+                raise RuntimeError(f"a reference call failed: {r['content']}")
+        reference, answer = self.current
+        calls = parse_calls(reference)
+        n = len(results)
+        if n < len(calls):
+            ids = [str(r["content"]).split()[1] for r in results if str(r["content"]).startswith("result_id:")]
+            name, args = calls[n]
+            args = {k: (ids[-1] if v == "$LAST" and ids else v) for k, v in args.items()}
+            block = NS(type="tool_use", id=f"toolu_{n:03d}", name=name, input=args)
+            return NS(content=[block], stop_reason="tool_use", usage=NS(**USAGE))
+        return NS(content=[NS(type="text", text=answer)], stop_reason="end_turn", usage=NS(**USAGE))
