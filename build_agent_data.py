@@ -34,7 +34,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from wfp_agent import agreement
+from wfp_agent import agreement, small_cells
 
 AGENT = Path(__file__).resolve().parent
 DEFAULT_APP = AGENT.parent / "WFP_Chad_Cost_Benefit_Analysis_data_merging" / "app"
@@ -47,7 +47,8 @@ PDFTOTEXT_PLACES = [Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Git
 # Columns that would identify a household or a place below the department. None may leave the build.
 FORBIDDEN = {"ID", "hh_id", "hh_key", "uuid", "village", "Longitude", "Latitude", "SvyDate", "Nom", "nom", "telephone"}
 # A minimum or a maximum is the value of a single household: dropped from every table before the tools see it.
-EXTREMES = {"min", "max", "raw_min", "merged_min", "raw_max", "merged_max"}
+# "range" is the crosswalk's "min to max" of each raw column.
+EXTREMES = {"min", "max", "raw_min", "merged_min", "raw_max", "merged_max", "range"}
 
 # Copied as they are (aggregates and metadata of the dashboard).
 COPY = {
@@ -203,6 +204,11 @@ def build(app: Path, out: Path, demo: bool = False, catalogue_csv: Path | None =
                 raise SystemExit(f"{src} not found: the dashboard data are older than this assistant. Rerun prepare_app_data.R.")
             shutil.copy(src, tmp / new)
             drop_extremes(tmp / new)
+        manifest = json.loads((app_data / "manifest.json").read_text(encoding="utf-8"))
+        # Small cost cells: no mean, nor the total and count that would give it back (wfp_agent/small_cells.py).
+        min_cell = small_cells.threshold(manifest.get("min_cell"))
+        for name, rule in small_cells.RULES.items():
+            rule(pd.read_csv(tmp / name), min_cell).to_csv(tmp / name, index=False)
         rounds = pd.read_csv(app_data / "rounds.csv").rename(columns={"round": "round_no"}).rename(columns={"label": "round"})
         rounds[ROUND_COLS].to_csv(tmp / "rounds.csv", index=False)
         catalogue_path = tmp / "indicator_catalog.csv"
@@ -224,7 +230,6 @@ def build(app: Path, out: Path, demo: bool = False, catalogue_csv: Path | None =
             index.to_csv(tmp / "documents.csv", index=False)
             pages.to_csv(tmp / "document_pages.csv", index=False)
             doc_count = len(index)
-        manifest = json.loads((app_data / "manifest.json").read_text(encoding="utf-8"))
         keep = ("merged_file", "households", "columns", "min_cell", "mapped_variables", "mapped_variables_extension", "modules_2025", "modules_2026")
         info = {"built_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "synthetic": bool(demo),
                 "dashboard_run": manifest.get("run_utc"), **{k: manifest.get(k) for k in keep}, "documents": doc_count}

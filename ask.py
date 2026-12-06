@@ -21,17 +21,22 @@ from wfp_agent.agent import MODEL, WfpAgent  # noqa: E402
 
 
 def show(answer, sources: bool) -> None:
-    print("\n" + answer.text + "\n")
+    print("\n" + (answer.text or "(No text answer from the model.)") + "\n")
     if answer.cautions:  # from the tool results, whatever the answer says
         print("Read with care:")
         for c in answer.cautions:
             print(f"  - {c}")
         print()
     g = answer.grounding
+    skipped = f" {g['skipped']} not checked (whole numbers up to 12 and years)." if g.get("skipped") else ""
     if g["unverified"]:
-        print("Not found in the tool results, check before use: " + ", ".join(g["unverified"]) + "\n")
-    elif g["checked"]:
-        print(f"All {g['checked']} figures were found in the tool results.\n")
+        print("Not found in the tool results, check before use: " + ", ".join(g["unverified"]) + "." + skipped + "\n")
+    if g.get("from_question"):
+        print("Found only in the question, an earlier answer or the instructions, not in this question's tool results: "
+              + ", ".join(g["from_question"]) + "." + ("" if g["unverified"] else skipped) + "\n")
+    if g["ok"] and (g["checked"] or skipped):
+        print((f"All {g['checked']} figures checked were found in the tool results." if g["checked"] else "No figure to check.")
+              + skipped + "\n")
     if sources and answer.tool_calls:
         print("Sources (tool calls):")
         for c in answer.tool_calls:

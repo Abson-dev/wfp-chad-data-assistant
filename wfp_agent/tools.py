@@ -20,7 +20,7 @@ from pathlib import Path
 import pandas as pd
 from anthropic import beta_tool
 
-from . import agreement
+from . import agreement, small_cells
 from . import results as res
 
 AGENT_DIR = Path(__file__).resolve().parents[1]
@@ -126,7 +126,8 @@ NO_TEST = "A change between rounds is a difference between two samples: no panel
 OTHER_SERIES = "Different series ({a}: {sa}; {b}: {sb}): not comparable as a trend."
 HIDDEN_REGIONS = "{n} regional cell(s) hidden: fewer than 30 households."
 HIDDEN_SMALL = "Counts under 5 households are hidden."
-HIDDEN_COSTS = "Cost cells under 30 households or recipients are hidden."
+HIDDEN_COSTS = ("Cost cells of fewer than {n} households or recipients are hidden, with their totals and counts of "
+                "recipients.")
 ASSOCIATION = "A correlation between regions is a descriptive association: not causation, not a household result."
 QUOTED_CAUTION = ("Text quoted from WFP's published documents: WFP's statement, to be cited with its title and page, "
                   "not a result of the survey data.")
@@ -412,8 +413,9 @@ def rank_regions(indicator: str, round_id: str, figures: str = "as_merged") -> s
     out["gap"] = out["value"] - out["all_surveyed"]
     suppressed = int(t[(t["breakdown"] == "region") & t["suppressed"]].shape[0])
     head = f"# {suppressed} region(s) suppressed (under 30 households).\n" if suppressed else ""
+    # The flags of the regional rows and of the all-surveyed row the gaps are measured against.
     return _result(out.sort_values("value", ascending=False), call, f"{indicator} by region, {rid[0]}", head,
-                   _hidden_regions(t) + _flag_cautions(reg))
+                   _hidden_regions(t) + _flag_cautions(pd.concat([t[t["breakdown"] == "national"], reg])))
 
 
 @beta_tool
@@ -501,9 +503,10 @@ def get_costs(table: str = "reconciliation", year: str = "") -> str:
 HOUSEHOLD_COST_VIEWS = {
     "by_round": ("cost_household_by_round.csv", "Cost per household by round: households, community cost source (village, cost area, none, "
                  "unknown), mean transfer, capacity, intervention and total cost (XAF, over households with a cost), median total"),
-    "items": ("cost_household_items.csv", "Cost by intervention and round: households asked, recipients, mean cost per recipient (XAF; "
-              "hidden under 30 recipients), total"),
-    "assets": ("cost_household_assets.csv", "Community cost by asset type and round: mean per household with a community cost (XAF)"),
+    "items": ("cost_household_items.csv", "Cost by intervention and round: households asked, recipients, mean cost per recipient (XAF), "
+              "total (mean, total and recipients hidden under 30 recipients)"),
+    "assets": ("cost_household_assets.csv", "Community cost by asset type and round: mean per household with a community cost (XAF; "
+               "hidden when under 30 households have a cost of that type)"),
     "region": ("cost_household_region.csv", "Cost per household by region and round: mean and median total, community and intervention "
                "means (XAF; hidden under 30 households)"),
     "ledger": ("cost_ledger.csv", "Ledger of IFPRI's community template: where every franc goes, by period and destination"),
@@ -533,6 +536,9 @@ def get_household_costs(view: str = "by_round", round_id: str = "", keyword: str
         return f"view must be one of {', '.join(HOUSEHOLD_COST_VIEWS)}."
     name, title = HOUSEHOLD_COST_VIEWS[view]
     t = _table(name)
+    min_cell = small_cells.threshold(build_info().get("min_cell"))
+    if name in small_cells.RULES:  # again here, for tables built before the rule
+        t = small_cells.RULES[name](t, min_cell)
     if round_id and "round_id" in t.columns:
         rid = _round_ids(round_id)
         t = t[t["round_id"].isin(rid)]
@@ -546,7 +552,7 @@ def get_household_costs(view: str = "by_round", round_id: str = "", keyword: str
     head = ("# Costs per household come from IFPRI's community and household templates and WFP's cost data (merging repository, "
             "costs/). XAF. Unweighted. See the cost rules in your instructions.\n")
     hidden = "suppressed" in t.columns and bool(t["suppressed"].fillna(False).astype(bool).any())
-    return _result(t, call, title, head, [HIDDEN_COSTS] if hidden else [])
+    return _result(t, call, title, head, [HIDDEN_COSTS.format(n=min_cell)] if hidden else [])
 
 
 @beta_tool
@@ -584,8 +590,9 @@ def get_diet(view: str = "indicators", round_id: str = "") -> str:
 @_keep
 def trace_variable(variable: str, round_id: str = "") -> str:
     """Trace one harmonised variable from the raw SPSS files to the merged file, round by round: the source column,
-    its type, coverage, range, question label and value labels, and how often the merged value equals the raw one
-    (pct_same; recoded variables differ on purpose). Also its label and group in the merged file.
+    its type, coverage, question label and value labels, and how often the merged value equals the raw one
+    (pct_same; recoded variables differ on purpose). Also its label and group in the merged file. No minimum or
+    maximum: each is one household's value.
 
     Args:
         variable: Harmonised variable name, e.g. HHHSex, FCSStap, rCSIBorrow, Shk12m_Drought.
@@ -602,7 +609,8 @@ def trace_variable(variable: str, round_id: str = "") -> str:
         cw = cw[cw["round_id"].isin(rid)]
     ag = _table("source_agreement.csv")
     ag = ag[ag["variable"].str.lower() == variable.strip().lower()][["round_id", "compared", "pct_same"]]
-    out = cw[["round_id", "source", "type", "coverage", "range", "label", "value_labels"]].merge(ag, on="round_id", how="left")
+    # The raw column's range (its minimum and maximum) is never sent: each end is one household's value.
+    out = cw[["round_id", "source", "type", "coverage", "label", "value_labels"]].merge(ag, on="round_id", how="left")
     out = _table("rounds.csv")[["round_id", "round"]].merge(out, on="round_id")
     meta = _table("variables.csv")
     m = meta[meta["variable"].str.lower() == variable.strip().lower()]
@@ -674,12 +682,13 @@ def compare_original(variable: str = "", round_id: str = "") -> str:
     lost = lost[lost["variable"] == name]
     if rid:
         lost = lost[lost["round_id"].isin(rid)]
+    hidden = bool(lost["households"].isna().any())
     if len(lost):
         head += ("# Labelled raw answers missing in the merged file (households blank under 5), and why: "
                  + "; ".join(f"{r.round_id} {r.raw_label}"
                              + (f" ({int(r.households)})" if pd.notna(r.households) else "") + f": {r.reason}"
                              for r in lost.itertuples()) + "\n")
-    return _result(out[cols], call, f"{name}: original against merged", head)
+    return _result(out[cols], call, f"{name}: original against merged", head, [HIDDEN_SMALL] if hidden else [])
 
 
 @beta_tool

@@ -273,6 +273,7 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
                 agent = agent_factory()
                 # The history comes from the server's copy of the chat, not from the browser.
                 agent.history = accounts.history(u, body.chat_id)
+                agent.earlier_cautions = accounts.last_cautions(u, body.chat_id)
                 a = agent.ask(question, on_event=events.put)
                 turn.update(text=a.text, published=a.published, tool_calls=a.tool_calls, input_tokens=a.input_tokens,
                             output_tokens=a.output_tokens, refused=a.refused, grounding=a.grounding, provenance=a.provenance,
