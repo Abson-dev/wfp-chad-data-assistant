@@ -31,7 +31,9 @@ def test_comparing_rounds_of_one_series_has_no_series_caution():
 
 def test_suppressed_regions_and_flags_are_cautions():
     rid = tools.rank_regions.call({"indicator": "fcs_pb", "round_id": "R10"}).split()[1]
-    assert has(tools.RESULTS[rid]["cautions"], "1 regional cell", "fewer than 30 households")
+    # The small region, and the next smallest hidden with it.
+    assert has(tools.RESULTS[rid]["cautions"], "2 regional cell", "fewer than 30 households", "hidden with such a cell")
+    assert has(tools.RESULTS[rid]["cautions"], "next smallest", "provisional rule")
     tools.begin_question()
     rid = tools.get_indicator.call({"indicator": "lcs_em"}).split()[1]
     flagged = tools.RESULTS[rid]["rows"].query("flagged")

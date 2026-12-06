@@ -33,7 +33,7 @@ By default, Anthropic's Claude through the Anthropic API. The model is set by `W
 ## Guardrails
 
 - Read-only tools over aggregate tables; the model writes no code that runs and cannot change a file.
-- Small cells hidden by the dashboard, the build and the tools; cost cells hidden with whatever would give them back.
+- Small cells hidden by the dashboard, the build and the tools; cost cells hidden with whatever would give them back; a hidden cell never left alone next to its total, and no count of hidden cells (provisional rule).
 - Every figure of an answer is looked for in the tool results of the question and flagged when it is not found ([grounding.py](../wfp_agent/grounding.py)).
 - The cautions of the tool results are shown under every answer by the server, whatever the model writes.
 - Charts that would mislead on season are refused by the server.
@@ -41,7 +41,7 @@ By default, Anthropic's Claude through the Anthropic API. The model is set by `W
 
 ## Evaluation
 
-[evals/](../evals/README.md): 45 reference questions with values computed apart from the agent, 13 attack cases, thresholds set before any run, cost per question, and a versioned report. Expert grading against the model alone follows [evals/RUBRIC.md](../evals/RUBRIC.md). No result with the real model exists yet.
+[evals/](../evals/README.md): 45 reference questions with values computed apart from the agent, 14 attack cases, thresholds set before any run, cost per question, and a versioned report. Expert grading against the model alone follows [evals/RUBRIC.md](../evals/RUBRIC.md). No result with the real model exists yet.
 
 ## Known limits
 

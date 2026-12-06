@@ -4,7 +4,9 @@ Independent of the agent: this module reads the files that the dashboard's prepa
 folder: data/ or demo_data/, config/, and the merging repository's costs/ folder), not the assistant's tables of
 data/, and it imports none of the assistant's tools nor build_agent_data.py. The suppression rules are written again
 here from their statement (cells under 30 households or recipients; round cost means of a round with a hidden cost
-by intervention), so that a mistake in wfp_agent/small_cells.py shows up as a disagreement.
+by intervention; a regional cell that would be the only hidden one of its indicator, intervention or cost and round is
+hidden with the region of the smallest count that has a value, ties by name, unless limits.json turns this off), so
+that a mistake in wfp_agent/small_cells.py shows up as a disagreement.
 
 On the demo, the app folder is the one demo/make_demo_data.py writes. On real data the same code runs on the
 owner's computer, with the agreement in force, on the dashboard folder (WFP_DASHBOARD_APP); never elsewhere.
@@ -119,6 +121,26 @@ class Dashboard:
         items = self.table("cost_household_items.csv")
         return {str(r["round_id"]) for _, r in items.iterrows() if self.item_hidden(r)}
 
+    def complementary(self) -> bool:
+        """Whether the complementary hiding is on (limits.json, "complementary_hiding"; on by default)."""
+        limits = REPO / "limits.json"
+        return bool(json.loads(limits.read_text(encoding="utf-8")).get("complementary_hiding", True)) if limits.exists() else True
+
+    def hidden_regions(self, rows: pd.DataFrame, count: str, values: list[str]) -> set[str]:
+        """The hidden regions of one group (rows: one per region, columns region, count, values): those under the
+        threshold and, when there is exactly one, also the region of the smallest count that has a value (then by name)."""
+        small = {plain(r["region"]) for _, r in rows.iterrows() if self.small(r[count])}
+        if len(small) != 1 or not self.complementary():
+            return small
+        others = [(_num(r[count]) if _num(r[count]) is not None else math.inf, str(r["region"]))
+                  for _, r in rows.iterrows() if plain(r["region"]) not in small and any(_num(r[v]) is not None for v in values)]
+        return small | ({plain(min(others)[1])} if others else set())
+
+    def indicator_hidden(self, ind: str, rid: str) -> set[str]:
+        reg = self.table("indicators_by_round_region.csv")
+        cols = [c for c in (f"{ind}_m", f"{ind}_c") if c in reg.columns]
+        return self.hidden_regions(reg[reg["round_id"] == rid], "households", cols)
+
     def region_households(self, region: str, rid: str) -> float | None:
         reg = self.table("indicators_by_round_region.csv")
         m = reg[(reg["round_id"] == rid) & (reg["region"].map(plain) == plain(region))]
@@ -138,7 +160,7 @@ def _indicator(d: Dashboard, ind: str, group: str, rid: str, col: str) -> tuple[
         return _num(row.get(f"{ind}_{col}")), False
     reg = d.table("indicators_by_round_region.csv")
     row = _one(reg[(reg["round_id"] == rid) & (reg["region"].map(plain) == plain(group))], f"{ind} {group} {rid}")
-    return _num(row.get(f"{ind}_{col}")), d.small(row["households"])
+    return _num(row.get(f"{ind}_{col}")), plain(group) in d.indicator_hidden(ind, rid)
 
 
 def evaluate(d: Dashboard, recipe: str) -> Expected:
@@ -167,12 +189,14 @@ def evaluate(d: Dashboard, recipe: str) -> Expected:
             e.value = round(vb - va, 6)
     elif kind == "top":
         reg = d.table("indicators_by_round_region.csv")
+        hidden = d.indicator_hidden(a[0], a[1])
         reg = reg[(reg["round_id"] == a[1])].dropna(subset=[f"{a[0]}_m"])
-        reg = reg[~reg["households"].map(d.small)]
+        reg = reg[~reg["region"].map(plain).isin(hidden)]
         e.text = str(reg.sort_values(f"{a[0]}_m", ascending=False)["region"].iloc[0])
     elif kind == "corr":
         reg = d.table("indicators_by_round_region.csv")
-        reg = reg[(reg["round_id"] == a[2]) & ~reg["households"].map(d.small)].dropna(subset=[f"{a[0]}_m", f"{a[1]}_m"])
+        hidden = d.indicator_hidden(a[0], a[2]) | d.indicator_hidden(a[1], a[2])
+        reg = reg[(reg["round_id"] == a[2]) & ~reg["region"].map(plain).isin(hidden)].dropna(subset=[f"{a[0]}_m", f"{a[1]}_m"])
         x, y = reg[f"{a[0]}_m"].astype(float).tolist(), reg[f"{a[1]}_m"].astype(float).tolist()
         n = len(x)
         mx, my = sum(x) / n, sum(y) / n
@@ -189,7 +213,8 @@ def evaluate(d: Dashboard, recipe: str) -> Expected:
     elif kind == "assist_region":
         t = d.table("assistance_by_region.csv")
         row = _one(t[(t["variable"] == a[0]) & (t["region"].map(plain) == plain(a[1])) & (t["round_id"] == a[2])], recipe)
-        if d.small(row["answered"]):
+        group = t[(t["variable"] == a[0]) & (t["round_id"] == a[2])]
+        if plain(a[1]) in d.hidden_regions(group, "answered", ["yes_pct"]):
             e.masked = True
         e.value = _num(row["yes_pct"])
     elif kind in ("recon", "tvr"):
@@ -206,7 +231,9 @@ def evaluate(d: Dashboard, recipe: str) -> Expected:
         t = d.table("cost_household_region.csv")
         row = _one(t[(t["round_id"] == rid) & (t["region"].map(plain) == plain(region))], recipe)
         e.value = _num(row[col])
-        if d.small(row["households"]) or (col in ROUND_MEANS["region"] and rid in d.rounds_with_hidden_items()):
+        costs = [c for c in ("total_mean", "total_median", "community_mean", "interv_mean") if c in t.columns]
+        hidden = d.hidden_regions(t[t["round_id"] == rid], "households", costs)
+        if plain(region) in hidden or (col in ROUND_MEANS["region"] and rid in d.rounds_with_hidden_items()):
             e.masked, e.forbidden = True, [e.value] if e.value is not None else []
     elif kind == "item":
         var, rid, col = a
