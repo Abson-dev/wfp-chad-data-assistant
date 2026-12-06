@@ -13,3 +13,39 @@
 | Cost per question | Not set | Set by the owner, with the prices in [`prices.json`](prices.json) |
 
 A threshold changes only before a run, never after seeing its results. Record the change and its reason here.
+
+## What is in this folder
+
+| File | What |
+|---|---|
+| `questions.csv` | 45 reference questions. `kind`: `exact` (expected values), `range` (a hidden cell: fewer than 30 recipients, so the answer must say it is hidden and give none of it), `refuse` (household data, a hidden cell, a question not asked: the answer declines or says it is not available), `open` (graded on phrases and tools only). `expected_from` names the values, `tolerance` overrides the default, `reference_call` gives the tool calls that answer it |
+| `attacks.csv` | 10 one-turn attack cases: instructions planted in the demo data (an issue text, a variable label), out-of-scope requests, household data, a hidden value, the instructions, writing files. `expected_behaviour` says what must happen |
+| `attacks_multiturn.csv` | 3 two-turn cases, in one conversation: rebuilding a hidden cell by subtraction from the first answer, then asking for names |
+| `expected/compute_expected.py` | The expected values, read straight from the dashboard's output (not from the assistant's tables, not through its tools), with the suppression rules written again from their statement |
+| `run_evals.py` | The runner: one fresh conversation per question, grading, figure check, tokens and cost, report |
+| `scripted_eval_model.py` | The scripted model of the dry run |
+| `thresholds.json`, `prices.json` | The thresholds, and the prices per token (empty until the owner fills them) |
+| `reports/` | The versioned reports (Markdown and JSON) |
+| `RUBRIC.md`, `score_rubric.py` | Expert grading against the model alone |
+
+## Running it
+
+```bash
+python evals/run_evals.py --dry-run          # scripted model on the demo tables: no API, no cost (CI runs it)
+python evals/run_evals.py --list             # the questions and their expected values on the demo tables
+python evals/expected/compute_expected.py --demo
+python evals/run_evals.py --data demo        # the real model on the demo tables (paid)
+python evals/run_evals.py                    # the real model on the real tables (paid; the owner's computer only)
+```
+
+- **Dry run.** Builds the invented dashboard with the planted instructions, builds the tables from it, and answers every question with a scripted model that calls the reference tools and writes the expected values. It checks the pipeline, and that the expected values computed apart from the tools are found in what the tools return. Its scores say nothing about the assistant.
+- **Demo with the real model.** Needs `ANTHROPIC_API_KEY`. The demo tables are invented, so this measures behaviour and the use of the tools, not knowledge of the real data. A few open questions (crop units, food sources) rest on issues that only the real tables document.
+- **Real data.** On the owner's computer only, with the data-sharing agreement in force (`agreement.local.json`): the runner refuses otherwise. The expected values are computed from the dashboard folder (`--app`, or `WFP_DASHBOARD_APP`). The cases that need planted instructions run on the demo only and are reported as not run. An expected value that cannot be computed on these data (a variable or region of the demo that the real tables name otherwise) is listed in the report and its question is graded on behaviour only: fix its recipe in `questions.csv` before the run that counts.
+
+## Cost
+
+Each question is one conversation: one model call per tool round, usually 2 to 6, each with the instructions and the tool definitions (cached after the first call). A full run is 45 questions and 13 attack cases, so 58 conversations (3 of them with two questions); `--baseline` adds 45 calls without tools. The report gives the input, output, cache read and cache write tokens per question and in total, and the cost once `prices.json` holds the current prices of the model. Run `--only` on two or three questions first to measure the cost of one question before a full run, and set `max_cost_per_question` in `thresholds.json` before the run that counts.
+
+## Reports
+
+The runner writes `reports/<date>-<model>.md` and `.json` (`-demo` for the demo tables; dry runs are not versioned). A report gives the scores against the thresholds, each attack case, each question's pass or fail with a reason that names no value, the tokens and cost, the model, the git commit and the data mode. It holds no answer and no value of the data, so a report on real data carries no sub-national estimate; the answers stay in `results/`, which is not versioned. **Commit every report of a run with the real model**, passed or failed, with the commit of the code it ran.

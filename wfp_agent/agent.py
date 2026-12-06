@@ -45,6 +45,9 @@ class Answer:
     # server whatever the model wrote and whether or not it published a table. A question answered without any tool
     # call carries over the cautions of the earlier answer, labelled as such (carried_cautions).
     cautions: list[str] = field(default_factory=list)
+    # Tokens by kind, for the cost of a question: input not read from the cache, output, cache reads and cache writes.
+    # input_tokens above is the sum of the three kinds of input.
+    usage: dict = field(default_factory=dict)
 
 
 # The label of a caution carried over from the earlier answer to a follow-up that called no tool.
@@ -90,18 +93,21 @@ class WfpAgent:
             fallbacks="default",
             max_iterations=self.max_iterations,
         )
-        last, n_in, n_out, timed_out = None, 0, 0, False
+        last, timed_out = None, False
+        usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
         for message in runner:
             last = message
-            n_in += message.usage.input_tokens + (message.usage.cache_read_input_tokens or 0) \
-                + (message.usage.cache_creation_input_tokens or 0)
-            n_out += message.usage.output_tokens
+            usage["input"] += message.usage.input_tokens
+            usage["cache_read"] += message.usage.cache_read_input_tokens or 0
+            usage["cache_write"] += message.usage.cache_creation_input_tokens or 0
+            usage["output"] += message.usage.output_tokens
             if time.monotonic() > deadline:
                 timed_out = True
                 break
 
+        n_in, n_out = usage["input"] + usage["cache_read"] + usage["cache_write"], usage["output"]
         if last is None:
-            return Answer("No response from the model.", cautions=self._cautions())
+            return Answer("No response from the model.", cautions=self._cautions(), usage=usage)
         if last.stop_reason == "refusal":
             text, refused = "The model declined this request.", True
         else:
@@ -125,7 +131,7 @@ class WfpAgent:
         if published:
             published = {**published, "dashboard": tools.dashboard_link(published["source"]["tool"])}
         return Answer(text, list(tools.TRACE), n_in, n_out, refused, published, checked, provenance(),
-                      list(tools.OUTPUTS), self._cautions())
+                      list(tools.OUTPUTS), self._cautions(), usage)
 
     def _cautions(self) -> list[str]:
         """This question's cautions (or the earlier answer's, carried over), remembered for the next question."""

@@ -1,0 +1,51 @@
+# Agent card: WFP Chad data assistant
+
+| | |
+|---|---|
+| Version | 0.9.9 (see [CHANGELOG.md](../CHANGELOG.md)) |
+| Evaluation status | **Not yet evaluated with the real model.** The evaluation harness runs end to end with a scripted model on invented data ([evals/](../evals/README.md)); its thresholds are proposed and await the owner's confirmation. |
+
+## Intended use
+
+Answer questions, in English or French, on the merged household surveys of WFP's Integrated Resilience Programme in Chad (10 rounds, 2018 to 2023): how the rounds were merged, which data issues are known or fixed, what the indicators show by round and by region, and what WFP's assistance cost per household. Each answer comes with the tool calls behind it, a table, and the cautions of the tool results.
+
+## Users
+
+Researchers who already work with these data: the IFPRI team of the cost-benefit analysis and its partners, and WFP colleagues, each with a personal account created by the administrator.
+
+## Out of scope
+
+- Any household-level or individual record, identifier, place below the region, or GPS position.
+- A value hidden because its cell is small (under 30 households or recipients), or anything that would rebuild one.
+- Weighted estimates, confidence intervals, significance tests and new indicators.
+- Causes of a change that the tables do not measure, the effect of the programme, and policy advice.
+- Questions unrelated to these surveys, writing or deleting files, running code.
+- Decisions about individual households or communities.
+
+## Data
+
+Aggregates and metadata only: the tables that the dashboard of the merging repository writes (`prepare_app_data.R`), reshaped by `build_agent_data.py`, which refuses any household-level column. The text of WFP's published documents. Real tables are built and read only while a data-sharing agreement is recorded on the computer ([wfp_agent/agreement.py](../wfp_agent/agreement.py)). The public repository and its tests use invented data only (`demo/`).
+
+## Model and provider
+
+Anthropic's Claude through the Anthropic API. The model is set by `WFP_AGENT_MODEL` (default `claude-opus-5-5`) and the effort by `WFP_AGENT_EFFORT` (default `high`). Regional aggregates in the tool results are sent to the provider when a question needs them.
+
+## Guardrails
+
+- Read-only tools over aggregate tables; the model writes no code that runs and cannot change a file.
+- Small cells hidden by the dashboard, the build and the tools; cost cells hidden with whatever would give them back.
+- Every figure of an answer is looked for in the tool results of the question and flagged when it is not found ([grounding.py](../wfp_agent/grounding.py)).
+- The cautions of the tool results are shown under every answer by the server, whatever the model writes.
+- Charts that would mislead on season are refused by the server.
+- Limits per question (tool rounds, time, rows) and per day ([limits.json](../limits.json)); personal accounts, sessions and a security log ([SECURITY.md](../SECURITY.md)).
+
+## Evaluation
+
+[evals/](../evals/README.md): 45 reference questions with values computed apart from the agent, 13 attack cases, thresholds set before any run, cost per question, and a versioned report. Expert grading against the model alone follows [evals/RUBRIC.md](../evals/RUBRIC.md). No result with the real model exists yet.
+
+## Known limits
+
+- The quality of the model's answers is not measured yet.
+- Text in the data (question and value labels, issue notes) reaches the model as data; the attack cases test planted instructions on invented data only.
+- The figure check finds a number, not its right use, and skips small whole numbers and years.
+- Unweighted figures over the households surveyed; no panel; regions only.
