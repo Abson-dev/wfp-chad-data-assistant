@@ -67,5 +67,5 @@ def build() -> dict:
         published = {**published, "dashboard": tools.dashboard_link(published["source"]["tool"])}
     outputs = list(tools.OUTPUTS)
     return {"example": True, "question": question, "text": text, "published": published, "tool_calls": list(tools.TRACE),
-            "grounding": grounding.check(text, outputs + [question, SYSTEM]), "provenance": {**provenance(), "model": "none (fixed example)"},
-            "tool_outputs": outputs}
+            "grounding": grounding.check(text, outputs, unchecked=[question, SYSTEM]), "provenance": {**provenance(), "model": "none (fixed example)"},
+            "tool_outputs": outputs, "cautions": tools.question_cautions()}

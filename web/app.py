@@ -32,7 +32,7 @@ sys.path.insert(0, str(AGENT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from accounts import AccountError, Accounts, default_state  # noqa: E402
 
-from wfp_agent import tools  # noqa: E402
+from wfp_agent import agreement, llm, tools  # noqa: E402
 
 STATIC = Path(__file__).with_name("static")
 # Accounts, chats, daily counts, feedback and the security log stay on this computer, never in the repository
@@ -71,7 +71,11 @@ def open_accounts(state: Path | None = None) -> Accounts:
 
 
 def check_startup(accounts: Accounts) -> None:
-    """The app never runs without an account to sign in with."""
+    """The app never runs without an account to sign in with, nor on real tables without a valid agreement."""
+    try:
+        agreement.require(tools.DATA)
+    except agreement.AgreementError as e:
+        raise SystemExit(str(e)) from None
     if accounts.count_active() == 0:
         raise SystemExit('No account yet. Create the first one: python manage_users.py add you@example.org --name "Your Name" --admin')
 
@@ -240,7 +244,8 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
             raise HTTPException(404, str(e)) from None
         row = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "user": u["email"], "rating": body.rating, "comment": body.comment,
                "question": turn.get("question"), "answer": turn.get("text"), "example": bool(turn.get("example")),
-               "tool_calls": turn.get("tool_calls"), "grounding": turn.get("grounding"), "provenance": turn.get("provenance")}
+               "tool_calls": turn.get("tool_calls"), "grounding": turn.get("grounding"), "cautions": turn.get("cautions"),
+               "provenance": turn.get("provenance")}
         with feedback_lock:
             state.mkdir(parents=True, exist_ok=True)
             with open(state / "feedback.jsonl", "a", encoding="utf-8") as f:
@@ -268,10 +273,11 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
                 agent = agent_factory()
                 # The history comes from the server's copy of the chat, not from the browser.
                 agent.history = accounts.history(u, body.chat_id)
+                agent.earlier_cautions = accounts.last_cautions(u, body.chat_id)
                 a = agent.ask(question, on_event=events.put)
                 turn.update(text=a.text, published=a.published, tool_calls=a.tool_calls, input_tokens=a.input_tokens,
                             output_tokens=a.output_tokens, refused=a.refused, grounding=a.grounding, provenance=a.provenance,
-                            tool_outputs=a.tool_outputs)
+                            tool_outputs=a.tool_outputs, cautions=a.cautions)
                 turn = json.loads(json.dumps(turn, ensure_ascii=False, default=str))
                 chat_id = accounts.add_turn(u, body.chat_id, turn)
                 events.put({"type": "answer", "chat_id": chat_id, **turn})
@@ -297,6 +303,8 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
 
 def friendly_error(e: Exception) -> str:
     name = type(e).__name__
+    if isinstance(e, llm.ProviderError):  # a local or other model server: its message names the host, no internals
+        return str(e) + (" Try again, or narrow the question." if isinstance(e, llm.ProviderTimeout) else "")
     if name == "AuthenticationError" or "authentication" in str(e).lower():
         return "The Anthropic API key is missing or not valid. Set ANTHROPIC_API_KEY and restart."
     if "credit balance" in str(e).lower():

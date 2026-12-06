@@ -68,8 +68,20 @@ def check_chart(df: pd.DataFrame, chart: str, x: str, y: str, series: str, limit
     if chart == "line":
         if df[x].nunique() < 2:
             raise PublishError("A line needs at least 2 periods; use a bar chart for one period.")
-        if x == "round" and series != "series" and "series" in df.columns and df["series"].nunique() > 1:
+        if _joins_seasons(df, x, series):
             raise PublishError("A line over rounds must not join lean-season (PDM) and post-harvest rounds: use series='series'.")
+
+
+def _joins_seasons(df: pd.DataFrame, x: str, series: str) -> bool:
+    """True when a line along x would join rounds of different seasons.
+
+    The test follows the data, not a column name: x is a period axis when each of its values belongs to a
+    single season (round, round_id or any other round label), and the line then joins seasons unless the
+    seasons are drawn as separate series.
+    """
+    if series == "series" or "series" not in df.columns or df["series"].nunique() < 2:
+        return False
+    return bool((df.groupby(x, dropna=False)["series"].nunique() <= 1).all())
 
 
 def build_publication(stored: dict, chart: str, x: str, y: str, series: str, title: str, note: str,

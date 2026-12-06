@@ -117,11 +117,32 @@
   // The automatic check of the answer's figures against the tool results (wfp_agent/grounding.py).
   function grounding(entry) {
     const g = entry.grounding;
-    if (!g || !g.checked) return null;
-    if (g.ok) return el("p", "grounding ok", `All ${g.checked} figures of this answer were found in the tool results.`);
-    const p = el("p", "grounding warn", `Not found in the tool results, check before use: ${g.unverified.join(", ")}.`);
+    if (!g || (!g.checked && !g.skipped)) return null;
+    const skipped = g.skipped ? ` ${g.skipped} not checked (whole numbers up to 12 and years).` : "";
+    if (g.ok) {
+      const found = g.checked ? `All ${g.checked} figures checked in this answer were found in the tool results.` : "No figure to check in this answer.";
+      return el("p", "grounding ok", found + skipped);
+    }
+    const parts = [];
+    if ((g.unverified || []).length) parts.push(`Not found in the tool results, check before use: ${g.unverified.join(", ")}.`);
+    if ((g.from_question || []).length) parts.push(`Found only in the question, an earlier answer or the instructions, not in this question's tool results: ${g.from_question.join(", ")}.`);
+    const p = el("p", "grounding warn", parts.join(" ") + skipped);
     p.title = "The assistant must take every figure from its tools. These were not found there, at the precision written.";
     return p;
+  }
+
+  // The cautions of all the tool results of the question (wfp_agent/tools.py), from the server: shown whatever the
+  // model wrote and whether or not it published a table.
+  function cautions(entry) {
+    const list = entry.cautions || [];
+    if (!list.length) return null;
+    const box = el("div", "cautions");
+    box.setAttribute("role", "note");
+    box.append(el("p", "cautions-title", "Read with care (from the tool results, whatever the answer says)"));
+    const ul = el("ul");
+    list.forEach((c) => ul.append(el("li", "", c)));
+    box.append(ul);
+    return box;
   }
 
   // Everything behind an answer, to audit or rebuild it: question, answer, tool calls and what they returned, model and data version.
@@ -129,7 +150,7 @@
     const b = el("button", "trace", "Download the trace (JSON)");
     b.type = "button";
     b.onclick = () => download(`WFP_Chad_trace_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "")}.json`,
-      JSON.stringify({ question: entry.question, answer: entry.text, grounding: entry.grounding, provenance: entry.provenance,
+      JSON.stringify({ question: entry.question, answer: entry.text, grounding: entry.grounding, cautions: entry.cautions || [], provenance: entry.provenance,
         tool_calls: entry.tool_calls, tool_outputs: entry.tool_outputs, published: entry.published }, null, 2), "application/json");
     return b;
   }
@@ -176,7 +197,8 @@
     if (entry.error) a.append(el("p", "error", entry.error));
     else {
       const text = el("div", "answer-text");
-      markdown(text, entry.text || "");
+      if (entry.text) markdown(text, entry.text);
+      else text.append(el("p", "muted no-text", "No text answer from the model."));
       a.append(text);
       const pub = entry.published;
       if (pub) {
@@ -199,6 +221,8 @@
         }
         a.append(r);
       }
+      const k = cautions(entry);
+      if (k) a.append(k);
       const g = grounding(entry);
       if (g) a.append(g);
       a.append(sources(entry));
@@ -272,6 +296,7 @@
     $("thread").append(live);
     live.scrollIntoView({ block: "start" });
     const entry = { question, tool_calls: [] };
+    let answered = false;
     try {
       const res = await fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, chat_id: current.id }) });
       if (res.status === 401) { boot(); throw new Error("Your session has ended: sign in again."); }
@@ -288,11 +313,12 @@
           if (!line.startsWith("data: ")) continue;
           const ev = JSON.parse(line.slice(6));
           if (ev.type === "tool") { steps.append(el("li", "", `${ev.tool} ${Object.values(ev.args || {}).join(" · ")}`)); $("tool-count").textContent = Number($("tool-count").textContent) + 1; }
-          if (ev.type === "answer") { const { type, chat_id, ...turn } = ev; Object.assign(entry, turn); current.id = chat_id; }
+          if (ev.type === "answer") { const { type, chat_id, ...turn } = ev; Object.assign(entry, turn); current.id = chat_id; answered = true; }
           if (ev.type === "error") { entry.error = ev.message; current.id = ev.chat_id; }
         }
       }
-      if (!entry.text && !entry.error) entry.error = "The connection closed before an answer arrived.";
+      // An answer that arrived with no text still has its table and its cautions: only a missing answer is an error.
+      if (!answered && !entry.error) entry.error = "The connection closed before an answer arrived.";
     } catch (e) {
       entry.error = e.message;
     }

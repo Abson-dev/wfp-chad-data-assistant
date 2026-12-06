@@ -25,3 +25,5 @@ jobs:
         run: ruff check .
       - name: Tests, including the browser client in Chrome
         run: python -m pytest
+      - name: Evaluation dry run (scripted model, demo tables, no API)
+        run: python evals/run_evals.py --dry-run --out "$RUNNER_TEMP/reports" --results "$RUNNER_TEMP/results"

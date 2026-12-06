@@ -30,6 +30,16 @@ def test_publish_refuses_joining_series(rows):
     assert not tools.PUBLISHED
 
 
+@pytest.mark.parametrize("x", ["round_id", "round"])
+@pytest.mark.parametrize("series", ["", "group"])
+def test_publish_refuses_joining_series_whatever_the_period_column(rows, x, series):
+    """The season rule follows the data, not a column name: round_id is as much a period as round."""
+    rid = rows(tools.get_indicator, indicator="fcs_pb", breakdown="region")[1].split()[1] if series else national(rows)
+    out = tools.publish_result.call({"result_id": rid, "chart": "line", "x": x, "y": "as_merged", "series": series})
+    assert "must not join" in out, out
+    assert not tools.PUBLISHED
+
+
 @pytest.mark.parametrize(("kw", "why"), [
     ({"chart": "pie"}, "Chart must be"),
     ({"chart": "bar", "x": "nope", "y": "as_merged"}, "No column"),
@@ -117,17 +127,23 @@ def test_the_request_uses_the_limits_and_the_cached_prompt():
     agent = scripted([])
     agent.ask("q")
     kw = agent.client.calls[0]
-    assert kw["max_iterations"] == tools.LIMITS["max_tool_rounds"]
+    assert agent.max_iterations == tools.LIMITS["max_tool_rounds"]
     assert kw["system"][0]["cache_control"] == {"type": "ephemeral"}
-    assert {t.name for t in kw["tools"]} == {t.name for t in tools.TOOLS}
+    assert {t["name"] for t in kw["tools"]} == {t.name for t in tools.TOOLS}
+    assert 0 < kw["timeout"] <= tools.LIMITS["seconds_per_question"]  # each request within the time left
+
+
+def test_the_loop_stops_at_the_limit_of_rounds():
+    agent = WfpAgent(client=ScriptedClient([[("list_rounds", {})]] * 30), max_iterations=3)
+    a = agent.ask("q")
+    assert len(agent.client.calls) == 3 and len(a.tool_calls) == 2 and "limit for one question" in a.text
 
 
 def test_a_refusal_is_reported():
     client = ScriptedClient([])
     from scripted_model import NS, usage
 
-    client.tool_runner = lambda **kw: iter([NS(content=[], stop_reason="refusal", usage=usage())])
-    client.beta.messages.tool_runner = client.tool_runner
+    client.beta.messages.create = lambda **kw: NS(content=[], stop_reason="refusal", usage=usage())
     a = WfpAgent(client=client).ask("q")
     assert a.refused and "declined" in a.text
 
@@ -136,8 +152,7 @@ def test_running_out_of_rounds_says_so():
     client = ScriptedClient([])
     from scripted_model import NS, usage
 
-    client.tool_runner = lambda **kw: iter([NS(content=[], stop_reason="tool_use", usage=usage())])
-    client.beta.messages.tool_runner = client.tool_runner
+    client.beta.messages.create = lambda **kw: NS(content=[], stop_reason="tool_use", usage=usage())
     assert "limit for one question" in WfpAgent(client=client).ask("q").text
 
 
@@ -180,4 +195,5 @@ def test_every_eval_question_is_well_formed():
     for calls in q["must_call"]:
         assert not calls or set(calls.split("|")) <= names
     known = set(pd.read_csv(tools.DATA / "indicator_catalog.csv")["id"])
-    assert set(q.loc[q["indicator"] != "", "indicator"]) <= known
+    recipes = [r.split(":") for cell in q["expected_from"] for r in cell.split(";") if r]
+    assert {r[1] for r in recipes if r[0] in ("ind", "indc", "chg", "top", "na")} <= known

@@ -21,5 +21,6 @@
   "login_failures_before_lock": 5,
   "lock_minutes": 15,
   "password_min_chars": 10,
-  "max_chats_per_user": 200
+  "max_chats_per_user": 200,
+  "complementary_hiding": true
 }

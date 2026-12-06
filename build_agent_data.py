@@ -9,6 +9,9 @@ From this folder, in the wfp-agent (or ensa-agent) environment:
   python build_agent_data.py --app path/to/app     # another copy of the dashboard folder
   python build_agent_data.py --demo                # the dashboard's synthetic demo_data/ instead of data/
   python build_agent_data.py --documents path      # another folder of WFP documents (PDF or text)
+  python build_agent_data.py --purge               # delete the real tables, for example when the agreement ends
+
+Building from real data needs a valid data-sharing agreement recorded in agreement.local.json (see wfp_agent/agreement.py).
 
 It also extracts the text of WFP's published documents (resilience evaluations, country plans, the Sahel
 programme's cost-benefit analyses), by default from ../documents/WFP resilience documents, with pdftotext
@@ -31,6 +34,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from wfp_agent import agreement, small_cells
+
 AGENT = Path(__file__).resolve().parent
 DEFAULT_APP = AGENT.parent / "WFP_Chad_Cost_Benefit_Analysis_data_merging" / "app"
 DEFAULT_DOCS = AGENT.parent / "documents" / "WFP resilience documents"
@@ -41,6 +46,9 @@ PDFTOTEXT_PLACES = [Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Git
 
 # Columns that would identify a household or a place below the department. None may leave the build.
 FORBIDDEN = {"ID", "hh_id", "hh_key", "uuid", "village", "Longitude", "Latitude", "SvyDate", "Nom", "nom", "telephone"}
+# A minimum or a maximum is the value of a single household: dropped from every table before the tools see it.
+# "range" is the crosswalk's "min to max" of each raw column.
+EXTREMES = {"min", "max", "raw_min", "merged_min", "raw_max", "merged_max", "range"}
 
 # Copied as they are (aggregates and metadata of the dashboard).
 COPY = {
@@ -160,6 +168,13 @@ def extract_documents(folder: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
     return index, pd.DataFrame(pages, columns=["doc_id", "page", "text"])
 
 
+def drop_extremes(path: Path) -> None:
+    """Remove the minimum and maximum columns of a table, if it has any."""
+    cols = set(pd.read_csv(path, nrows=0).columns) & EXTREMES
+    if cols:
+        pd.read_csv(path, keep_default_na=False, dtype=str).drop(columns=sorted(cols)).to_csv(path, index=False)
+
+
 def boundary_check(folder: Path) -> None:
     for f in folder.glob("*.csv"):
         bad = set(pd.read_csv(f, nrows=0).columns) & FORBIDDEN
@@ -172,6 +187,11 @@ def build(app: Path, out: Path, demo: bool = False, catalogue_csv: Path | None =
     """app: the dashboard's app/ folder (data/ or demo_data/, config/, R/utils.R). catalogue_csv skips Rscript.
     costs_dir: the merging repository's costs/ folder (default: next to app/). documents: a folder of WFP documents
     (PDF, or text with form feeds between pages); None or a missing folder builds no documents."""
+    if not demo:
+        try:
+            agreement.check_agreement()
+        except agreement.AgreementError as e:
+            raise SystemExit(str(e)) from None
     costs_dir = costs_dir or app.parent / "costs"
     app_data = app / ("demo_data" if demo else "data")
     if not app_data.exists():
@@ -183,6 +203,23 @@ def build(app: Path, out: Path, demo: bool = False, catalogue_csv: Path | None =
             if not src.exists():
                 raise SystemExit(f"{src} not found: the dashboard data are older than this assistant. Rerun prepare_app_data.R.")
             shutil.copy(src, tmp / new)
+            drop_extremes(tmp / new)
+        manifest = json.loads((app_data / "manifest.json").read_text(encoding="utf-8"))
+        # Small cost cells: no mean, nor the total and count that would give it back (wfp_agent/small_cells.py).
+        min_cell = small_cells.threshold(manifest.get("min_cell"))
+        for name, rule in small_cells.RULES.items():
+            rule(pd.read_csv(tmp / name), min_cell).to_csv(tmp / name, index=False)
+        # A round's intervention, capacity and total means would give back a hidden cost by intervention: hidden too.
+        items = pd.read_csv(tmp / "cost_household_items.csv")
+        for name in small_cells.ROUND_MEANS:
+            small_cells.protect_round_means(name, pd.read_csv(tmp / name), items, min_cell).to_csv(tmp / name, index=False)
+        # A lone hidden cell next to its total would come back by difference: one more cell is hidden with it, hidden
+        # cells lose their counts, and a total equal to a hidden cell is hidden (provisional rule, limits.json).
+        for name, (parts, _) in small_cells.PARENTS.items():
+            small_cells.protect_complements(name, pd.read_csv(tmp / name), pd.read_csv(tmp / parts), min_cell).to_csv(tmp / name, index=False)
+        for name in small_cells.COMPLEMENTS:
+            if name != "indicators.csv":  # written below
+                small_cells.protect_complements(name, pd.read_csv(tmp / name), min_cell=min_cell).to_csv(tmp / name, index=False)
         rounds = pd.read_csv(app_data / "rounds.csv").rename(columns={"round": "round_no"}).rename(columns={"label": "round"})
         rounds[ROUND_COLS].to_csv(tmp / "rounds.csv", index=False)
         catalogue_path = tmp / "indicator_catalog.csv"
@@ -191,7 +228,8 @@ def build(app: Path, out: Path, demo: bool = False, catalogue_csv: Path | None =
         else:
             export_catalogue(app, catalogue_path)
         catalogue = pd.read_csv(catalogue_path)
-        indicators_long(app_data, catalogue, rounds, pd.read_csv(app_data / "flags.csv")).to_csv(tmp / "indicators.csv", index=False)
+        indicators = indicators_long(app_data, catalogue, rounds, pd.read_csv(app_data / "flags.csv"))
+        small_cells.protect_complements("indicators.csv", indicators, min_cell=min_cell).to_csv(tmp / "indicators.csv", index=False)
         for cfg in ("issues.csv", "modules.csv", "interventions.csv"):
             shutil.copy(app / "config" / cfg, tmp / cfg)
         for name, new in COST_RULES.items():
@@ -204,7 +242,6 @@ def build(app: Path, out: Path, demo: bool = False, catalogue_csv: Path | None =
             index.to_csv(tmp / "documents.csv", index=False)
             pages.to_csv(tmp / "document_pages.csv", index=False)
             doc_count = len(index)
-        manifest = json.loads((app_data / "manifest.json").read_text(encoding="utf-8"))
         keep = ("merged_file", "households", "columns", "min_cell", "mapped_variables", "mapped_variables_extension", "modules_2025", "modules_2026")
         info = {"built_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "synthetic": bool(demo),
                 "dashboard_run": manifest.get("run_utc"), **{k: manifest.get(k) for k in keep}, "documents": doc_count}
@@ -227,7 +264,11 @@ if __name__ == "__main__":
     p.add_argument("--documents", type=Path, default=Path(os.environ.get("WFP_DOCUMENTS", DEFAULT_DOCS)),
                    help="folder of WFP documents to search (PDF or text)")
     p.add_argument("--no-documents", action="store_true", help="build without the WFP documents")
+    p.add_argument("--purge", action="store_true", help="delete the real tables in data/ (when the agreement ends) and stop")
     a = p.parse_args()
+    if a.purge:
+        raise SystemExit(f"Deleted {agreement.purge(OUT)} entries of real tables in {OUT}." if not agreement.is_synthetic(OUT)
+                         else f"{OUT} holds synthetic tables: nothing to purge.")
     docs = None if a.no_documents else a.documents
     if docs is not None and not docs.is_dir():
         print(f"No documents folder at {docs}: the assistant will have no WFP documents.")

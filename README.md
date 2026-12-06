@@ -60,8 +60,9 @@ The dashboard's `prepare_app_data.R` is the only step that reads household data.
 | Rule | How it is enforced |
 |---|---|
 | **No household data reaches the model** | The build reads only the dashboard's aggregates, and stops if a table has an identifying column (ID, village, GPS, interview date). The tools read only `data/`. Tests check every table. |
-| **Small cells stay hidden** | Regional cells under 30 households are suppressed by the dashboard, and the tests check it. |
-| **Numbers come from tools** | The instructions forbid estimating and arithmetic, and the tools compute the changes and gaps. After each answer, [`grounding.py`](wfp_agent/grounding.py) looks for every figure in the tool results, at the precision written; one not found is shown to the reader as unverified. Each answer lists its tool calls, and its full trace can be downloaded. |
+| **Small cells stay hidden** | Regional cells under 30 households are suppressed by the dashboard, and the tests check it. A cost per household of fewer than 30 households or recipients is hidden with its total and its count; in a round where one is hidden, the round's intervention, capacity and total cost means are hidden too, since they would give it back. A hidden cell is never the only hidden one of a group shown with its total (regions with the figure for all surveyed households, answers with the number answering): one more cell is hidden with it, and hidden cells show no household count, so that no hidden cell can be worked out by difference (provisional rules, [`small_cells.py`](wfp_agent/small_cells.py); `complementary_hiding` in [`limits.json`](limits.json)). |
+| **Numbers come from tools** | The instructions forbid estimating and arithmetic, and the tools compute the changes and gaps. After each answer, [`grounding.py`](wfp_agent/grounding.py) looks for every figure in the tool results of the question, at the precision written; one not found is shown to the reader as unverified, one found only in the question, an earlier answer or the instructions is shown apart, and the reader is told how many small numbers and years were not checked. Each answer lists its tool calls, and its full trace can be downloaded. |
+| **Cautions reach the reader** | Each tool keeps its cautions with its result: rounds of different series, no panel and no significance test, hidden small cells, flagged defects, a correlation that is not causation, text quoted from WFP's documents. Under every answer the server shows the union of all of the question's cautions, in the web app and in `ask.py`, whatever the model wrote and whether or not it published a table. |
 | **No story the data cannot tell** | The instructions forbid attributing a change to causes the tables do not measure (rainfall, prices, conflict, the programme), and policy advice. |
 | **Known defects are visible** | Every figure comes as merged and with the dashboard's indicative corrections, with a flag and its reason where a defect is known. |
 | **Charts cannot mislead on season** | The server refuses a line joining the lean-season (PDM) rounds to the post-harvest rounds, a chart with duplicate rows, and non-numeric axes. |
@@ -69,7 +70,7 @@ The dashboard's `prepare_app_data.R` is the only step that reads household data.
 | **Each question is bounded** | 12 tool rounds, 180 seconds and 500 rows, and 100 questions a day on one computer, in [`limits.json`](limits.json). |
 | **Access is personal** | Every page needs an account created by the administrator ([`manage_users.py`](manage_users.py)); nobody signs up. Passwords are hashed with scrypt and the temporary one must be changed at the first sign-in. Sessions can be ended by the server; 5 failures lock an account for 15 minutes; sign-ins, failures and changes are logged. Each person sees only their own chats. The app listens on this computer only by default. |
 
-**Regional aggregates are sent to the Anthropic API when a question needs them. Agree this use with WFP before sharing the assistant.** Chat history stays in the user's browser and can quote regional values. The accounts, the chats, the opinions on the answers and the counts of questions stay in the app's state folder on the computer that runs it: `%LOCALAPPDATA%\wfp-chad-data-assistant` on Windows (out of OneDrive, which can corrupt a database it syncs), `local/` elsewhere, never in the repository. The browser keeps no chat.
+**Regional aggregates are sent to the model provider (the Anthropic API by default) when a question needs them. Agree this use with WFP before sharing the assistant.** Chat history stays in the user's browser and can quote regional values. The accounts, the chats, the opinions on the answers and the counts of questions stay in the app's state folder on the computer that runs it: `%LOCALAPPDATA%\wfp-chad-data-assistant` on Windows (out of OneDrive, which can corrupt a database it syncs), `local/` elsewhere, never in the repository. The browser keeps no chat.
 
 ## Linked with the dashboard
 
@@ -121,14 +122,15 @@ This needs the merging repository, its dashboard data and WFP's agreement.
    ```powershell
    setx ANTHROPIC_API_KEY "sk-ant-..."     # Windows, then open a new terminal
    ```
-3. **Dashboard data.** In the merging repository, run `app/prepare_app_data.R` after each new merged file. Keep that repository next to this folder, or set `WFP_DASHBOARD_APP` to its `app/` folder.
-4. **Tables** (under a minute; Rscript must be on the PATH to export the indicator catalogue):
+3. **Agreement record.** Real tables are built and read only while the data-sharing agreement is recorded on this computer, complete and in force, and allows the configured model provider (`allowed_model_providers`, `model_hosts`; an agreement recorded without them allows the Anthropic API only). Copy `agreement.local.example.json` to `agreement.local.json` (ignored by Git) and fill it in: the agreement's reference, the data owner, dates, scope, authorised roles, and the SHA-256 of the signed document (`certutil -hashfile signed.pdf SHA256` on Windows), optionally with `signed_copy_path` so the copy is checked too. The build, the tools and the web app refuse real tables without it. When the agreement ends, delete the real tables with `python build_agent_data.py --purge`; chats and feedback in `WFP_AGENT_STATE` are not purged, delete that folder too.
+4. **Dashboard data.** In the merging repository, run `app/prepare_app_data.R` after each new merged file. Keep that repository next to this folder, or set `WFP_DASHBOARD_APP` to its `app/` folder.
+5. **Tables** (under a minute; Rscript must be on the PATH to export the indicator catalogue):
    ```bash
    python build_agent_data.py
    ```
    The build also extracts the text of WFP's published documents from `../documents/WFP resilience documents` (one subfolder per topic; set `WFP_DOCUMENTS` or `--documents` for another folder, `--no-documents` to skip). It needs poppler's `pdftotext`, which Git for Windows ships; set `WFP_PDFTOTEXT` if it is elsewhere. The PDFs and their text stay in that folder and in `data/`, out of this repository. To add a document, save its PDF in the folder (a name ending in `(WFP-0000123456)` gives its id) and rebuild.
-5. **Accounts**: `run_web.bat` asks for yours the first time (administrator). Add the others with `python manage_users.py add someone@cgiar.org --name "First Last"`, and give them the temporary password by a separate channel; `python manage_users.py list` and `audit` show the accounts and the security log.
-6. **Start**: `run_web.bat`, or `python web/app.py`.
+6. **Accounts**: `run_web.bat` asks for yours the first time (administrator). Add the others with `python manage_users.py add someone@cgiar.org --name "First Last"`, and give them the temporary password by a separate channel; `python manage_users.py list` and `audit` show the accounts and the security log.
+7. **Start**: `run_web.bat`, or `python web/app.py`.
 
 On a server that others reach, put HTTPS in front of it and set `WFP_AGENT_SECURE_COOKIE=true`: `HOST=0.0.0.0 python web/app.py`.
 
@@ -137,15 +139,34 @@ On a server that others reach, put HTTPS in front of it and set `WFP_AGENT_SECUR
 | `ANTHROPIC_API_KEY` | none | Needed for the model |
 | `WFP_AGENT_SECURE_COOKIE` | `false` | Send the session cookie over HTTPS only; set it behind an HTTPS proxy |
 | `HOST`, `PORT` | `127.0.0.1`, `8011` | Where the web app listens |
-| `WFP_AGENT_MODEL` | `claude-opus-5-5` | Model |
-| `WFP_AGENT_EFFORT` | `high` | `low` to `max`; `medium` costs less and is often enough for look-ups |
+| `WFP_AGENT_PROVIDER` | `anthropic` | `anthropic`, or `openai_compatible` for a model server of the OpenAI Chat Completions API (a local model behind Ollama, a llama.cpp server or vLLM): see [Model provider](#model-provider) |
+| `WFP_AGENT_MODEL` | `claude-opus-5-5` (anthropic); none (openai_compatible) | Model id, as the provider names it |
+| `WFP_AGENT_BASE_URL` | the Anthropic API | Address of the model server, e.g. `http://127.0.0.1:8080/v1`; required for `openai_compatible` |
+| `WFP_AGENT_API_KEY_ENV` | `ANTHROPIC_API_KEY` (anthropic); none (openai_compatible) | Name of the variable that holds the provider's key |
+| `WFP_AGENT_TIMEOUT` | the time allowed for a question | Seconds allowed for one model request |
+| `WFP_AGENT_EFFORT` | `high` | `low` to `max`; `medium` costs less and is often enough for look-ups (anthropic only) |
 | `WFP_AGENT_DATA` | `data/` | Folder of the tables |
+| `WFP_AGREEMENT` | `agreement.local.json` | The data-sharing agreement record that real tables need |
 | `WFP_DASHBOARD_URL` | `https://abson-dev.shinyapps.io/wfp-chad-data-merging/` | The dashboard each result links back to (`#page=...`); empty for no link |
 | `WFP_DASHBOARD_APP` | `../WFP_Chad_Cost_Benefit_Analysis_data_merging/app` | The dashboard folder the build reads |
 | `WFP_AGENT_STATE` | `%LOCALAPPDATA%\wfp-chad-data-assistant` on Windows, `local/` elsewhere | Where the web app keeps the accounts, chats, feedback, daily counts and security log. Keep it out of synced folders |
 | `WFP_AGENT_SYSTEM_CERTS` | `true` | Trust the system's certificates (needed behind networks that inspect HTTPS); `false` to use Python's own list only |
 
 The instructions and tool definitions are cached between questions. `ask.py` prints the tokens used; see the [current prices](https://www.anthropic.com/pricing).
+
+### Model provider
+
+The agent talks to its model through one small interface ([`wfp_agent/llm.py`](wfp_agent/llm.py)), and runs its own tool loop with the same limits whatever the provider: at most 12 model calls and 180 seconds per question, each request bounded by the time left ([`limits.json`](limits.json)). By default it uses Claude through the Anthropic API, as before. To use a model served on this computer or on the partner's network, through any server of the OpenAI Chat Completions API with tools:
+
+```powershell
+$env:WFP_AGENT_PROVIDER = "openai_compatible"
+$env:WFP_AGENT_BASE_URL = "http://127.0.0.1:8080/v1"   # the server's address
+$env:WFP_AGENT_MODEL = "the-model-id-the-server-knows"
+# $env:WFP_AGENT_API_KEY_ENV = "LOCAL_MODEL_KEY"      # only if the server asks for a key
+python ask.py "Which validation checks fail?"
+```
+
+**No local model has been tested with this assistant, and the quality of its answers with one is unknown until the evaluation (`evals/`) is run with it.** Real tables are used only if the data-sharing agreement allows the provider: `allowed_model_providers` in `agreement.local.json` (`["anthropic"]`, `["local"]` or both), and `model_hosts` for a model server that is not on this computer. [docs/partner-install.md](docs/partner-install.md) describes a full installation on a partner's premises.
 
 ## Test it
 
@@ -154,8 +175,10 @@ pip install -r requirements-dev.txt
 ruff check .
 python -m pytest                       # invented dashboard: no data, no API key
 WFP_TEST_REAL_DATA=1 python -m pytest  # the same on the real tables, plus 4 checks (your computer only)
-python evals/run_evals.py --dry-run    # the eval questions and their expected values
-python evals/run_evals.py              # asks the model each question and grades the answers (paid)
+python evals/run_evals.py --dry-run    # the whole evaluation with a scripted model on the demo: no API, no cost
+python evals/run_evals.py --list       # the eval questions and their expected values
+python evals/run_evals.py --data demo  # the real model on the demo tables (paid)
+python evals/run_evals.py              # the real model on the real tables (paid; owner's computer, agreement)
 python evals/run_evals.py --baseline --sheet   # also the model alone, and a blind sheet for expert grading (paid, twice)
 python evals/score_rubric.py SHEET KEY         # scores the graded sheet: shares ready to use, McNemar and Wilcoxon
 ```
@@ -167,11 +190,12 @@ python evals/score_rubric.py SHEET KEY         # scores the graded sheet: shares
 | `tests/test_publish_and_loop.py` | Chart checks and the agent loop, through the real tools with [scripted replies](tests/scripted_model.py) | Scripted |
 | `tests/test_web.py`, `tests/test_web_pages.py` | Accounts, sign-in, locks, sessions, private chats, temporary passwords, the administrator's command line, streaming, limits; the example, the information pages, the feedback | Scripted |
 | `tests/test_browser.py` | The client in real Chrome under the production security policy: every chart type, injected HTML, CSV, history, phone width | Scripted |
+| `tests/test_cautions.py` | The cautions stored with each tool result, and shown by the web app and `ask.py` even when the model publishes nothing and drops them | Scripted |
 | `tests/test_grounding_and_rubric.py` | The check of the figures, the indicator profile, the trace, the grading statistics | Scripted |
-| `evals/run_evals.py` | 27 questions: the right number (± 0.15), the expected caveats, the right tools, every figure found in the tools | **Live** |
+| `evals/run_evals.py` | 45 questions with values computed apart from the agent, 14 attack cases, thresholds set before any run, tokens and cost, a versioned report ([evals/README.md](evals/README.md)) | **Live**; `--dry-run` scripted |
 | [`evals/RUBRIC.md`](evals/RUBRIC.md) | Experts score the answers of the agent and of the model alone, blind, on correctness, depth and objectivity | **Live**, and people |
 
-Only the evals say how good the model's answers are, and only the expert grading says whether they are good enough to use. A full run makes paid API calls, once per question plus its tool rounds. Run them after any change to [the instructions](wfp_agent/system_prompt.md) or the tools.
+Only the evals say how good the model's answers are, and only the expert grading says whether they are good enough to use. A full run makes paid API calls, once per question plus its tool rounds: measure the cost of two or three questions with `--only` first, and set the prices in [`evals/prices.json`](evals/prices.json) to get it in the report. The thresholds in [`evals/thresholds.json`](evals/thresholds.json) are proposed, to be confirmed by the owner before the first run. Commit every report of a run with the real model (`evals/reports/`). Run them after any change to [the instructions](wfp_agent/system_prompt.md), the tools or the model. The [agent card](docs/agent-card.md) states the intended use, the limits and the evaluation status.
 
 ## Repository
 
@@ -188,6 +212,7 @@ Only the evals say how good the model's answers are, and only the expert grading
 │   ├── grounding.py       checks every figure of an answer against the tool results
 │   ├── example.py         the fixed example, written from the tables with no model
 │   ├── system_prompt.md   the instructions: rounds, caveats, known defects, merging process, answer style
+│   ├── llm.py             the model provider: the Anthropic API, or a server of the OpenAI Chat Completions API
 │   └── agent.py           tool loop, history, token counts
 ├── web/                   FastAPI server and browser client (Vega served locally)
 ├── skill/                 the same tools as a skill for any assistant

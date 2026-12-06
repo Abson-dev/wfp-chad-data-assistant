@@ -5,6 +5,9 @@ evals/results/
 # The web app's feedback and daily question count: answers quote regional figures
 /local/
 
+# The data-sharing agreement record of this computer (see agreement.local.example.json)
+agreement.local.json
+
 # Never in this repository
 *.sav
 *.dta
@@ -19,3 +22,4 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .venv/
+evals/reports/*-scripted-dry-run*
