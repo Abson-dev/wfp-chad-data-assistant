@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed:** a line over rounds that would join lean-season and post-harvest rounds is now refused whatever the period column is called (`round_id` passed the check before), and with any series other than `series`.
+- **Fixed:** `describe_variable` and `compare_original` no longer give the model a minimum or a maximum, each of which is a single household's value; the build drops those columns from every table.
+
 ## 0.9.9 (2026-11-30)
 
 - **Changed:** the tables follow the merged file v19, which restores 14 households of the 2021 PDM dropped as duplicates (17,269 households; 800 in the 2021 PDM).

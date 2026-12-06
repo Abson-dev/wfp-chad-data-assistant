@@ -72,6 +72,12 @@ def test_tables_have_no_household_columns():
         assert not cols & b.FORBIDDEN, f"{f.name} has household-level columns {cols & b.FORBIDDEN}"
 
 
+def test_tables_have_no_single_household_extremes():
+    for f in tools.DATA.glob("*.csv"):
+        cols = set(pd.read_csv(f, nrows=0).columns)
+        assert not cols & b.EXTREMES, f"{f.name} has minimum or maximum columns {cols & b.EXTREMES}"
+
+
 def test_every_table_the_tools_read_is_built():
     for name in [*b.COPY.values(), *b.COST_RULES.values(), "rounds.csv", "indicators.csv", "indicator_catalog.csv", "issues.csv", "modules.csv",
                  "interventions.csv"]:

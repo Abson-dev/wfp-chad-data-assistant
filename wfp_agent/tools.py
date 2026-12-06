@@ -554,7 +554,7 @@ def compare_original(variable: str = "", round_id: str = "") -> str:
     Original vs merged page does.
     - No variable: FCS and rCSI recomputed from the raw items against the merged scores, by round, with the reason for
       any difference; and how many variables are identical, keep their values with other answers, or differ, by round.
-    - A variable: for each round, the raw column, answers, mean, median, min and max on both sides, the share of
+    - A variable: for each round, the raw column, answers, mean and median on both sides, the share of
       households with the same value, and a status; and any labelled raw answers set to missing in the merged file,
       with the documented rule.
     - A variable and one round: how each raw code became a merged code (households per pair; blank under 5).
@@ -600,7 +600,7 @@ def compare_original(variable: str = "", round_id: str = "") -> str:
     if rid:
         out = out[out["round_id"].isin(rid)]
     cols = ["round_id", "round", "raw_column", "raw_answered", "merged_answered", "raw_mean", "merged_mean", "raw_median",
-            "merged_median", "raw_min", "merged_min", "raw_max", "merged_max", "pct_same", "status"]
+            "merged_median", "pct_same", "status"]
     cols += [c for c in ("note",) if c in out.columns]  # why a variable is left out, or its name in the merged file
     head = (f"# {name} ({rows['family'].iloc[0]}): the raw file's values for the households of the merged file against the "
             "merged values. Raw codes are as they are in the raw file.\n")
@@ -620,7 +620,7 @@ def compare_original(variable: str = "", round_id: str = "") -> str:
 @_keep
 def describe_variable(variable: str, round_id: str = "") -> str:
     """The distribution of a column of the merged file by round: answer counts and shares for a categorical variable
-    (counts under 5 households are hidden), or mean, 10th/50th/90th percentiles, min and max for a numeric one;
+    (counts under 5 households are hidden), or mean and 10th/50th/90th percentiles for a numeric one (no minimum or maximum: each is one household's value);
     plus the share of households answering in each round.
 
     Args:
@@ -641,7 +641,7 @@ def describe_variable(variable: str, round_id: str = "") -> str:
         t = t[t["variable"] == name][["round_id", "value", "label", "households", "answered", "pct", "suppressed"]]
     else:
         t = _table("variable_numeric.csv")
-        t = t[t["variable"] == name][["round_id", "answered", "mean", "p10", "median", "p90", "min", "max"]]
+        t = t[t["variable"] == name][["round_id", "answered", "mean", "p10", "median", "p90"]]
     if rid:
         t = t[t["round_id"].isin(rid)]
     cov = _table("variable_coverage.csv")
