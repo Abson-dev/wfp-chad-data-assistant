@@ -125,6 +125,9 @@ def test_expected_values_follow_the_dashboard_not_the_built_tables(dashboard):
     assert cx.evaluate(dashboard, "ind:fcs_pb:Ennedi Est:R10").masked
     item = cx.evaluate(dashboard, "item:cost_school_meals_xaf:R02:total_xaf")
     assert item.masked and item.forbidden
+    # The round-means rule: in that round, the cost means per household are hidden too.
+    for col in ("interv_mean", "capacity_mean", "total_mean"):
+        assert cx.evaluate(dashboard, f"cost_round:R02:{col}").masked
     with pytest.raises(LookupError):
         cx.evaluate(dashboard, "nope:x")
     assert cx.expected_for(dashboard, "ind:fcs_pb:Nowhere:R10")[1]
