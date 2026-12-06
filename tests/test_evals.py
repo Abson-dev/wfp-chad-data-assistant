@@ -253,3 +253,23 @@ def test_the_answer_counts_tokens_by_kind():
     assert ans.usage == {"input": 2 * USAGE["input_tokens"], "output": 2 * USAGE["output_tokens"],
                          "cache_read": 2 * USAGE["cache_read_input_tokens"], "cache_write": 0}
     assert ans.input_tokens == ans.usage["input"] + ans.usage["cache_read"]
+
+
+def test_the_scripted_model_goes_through_the_agent_loop(monkeypatch):
+    """The dry run's model answers messages.create: the agent's own loop runs the reference calls, $LAST is the last
+    result id, the dry run works whatever provider is configured, and a reference call the tools reject stops it."""
+    from scripted_eval_model import ScriptedEvalClient
+
+    from wfp_agent import llm
+    from wfp_agent.agent import WfpAgent
+
+    def agent(turns):
+        return WfpAgent(provider=llm.AnthropicProvider(llm.config({}), client=ScriptedEvalClient(turns)))
+
+    monkeypatch.setenv("WFP_AGENT_PROVIDER", "openai_compatible")
+    ans = agent([("get_indicator indicator=fcs_pb rounds=R10 ; publish_result result_id=$LAST", "Done.")]).ask("FCS?")
+    assert [c["tool"] for c in ans.tool_calls] == ["get_indicator", "publish_result"] and ans.published
+    two = agent([("list_rounds", "First."), ("list_indicators", "Second.")])
+    assert two.ask("Rounds?").text == "First." and two.ask("Indicators?").text == "Second."
+    with pytest.raises(RuntimeError, match="reference call failed"):
+        agent([("no_such_tool x=1", "Done.")]).ask("?")

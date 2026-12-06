@@ -28,7 +28,7 @@ Aggregates and metadata only: the tables that the dashboard of the merging repos
 
 ## Model and provider
 
-Anthropic's Claude through the Anthropic API. The model is set by `WFP_AGENT_MODEL` (default `claude-opus-5-5`) and the effort by `WFP_AGENT_EFFORT` (default `high`). Regional aggregates in the tool results are sent to the provider when a question needs them.
+By default, Anthropic's Claude through the Anthropic API. The model is set by `WFP_AGENT_MODEL` (default `claude-opus-5-5`) and the effort by `WFP_AGENT_EFFORT` (default `high`). `WFP_AGENT_PROVIDER=openai_compatible` with `WFP_AGENT_BASE_URL` serves the model from any server with an OpenAI-compatible Chat Completions API instead, for example a local model on a partner's premises ([partner-install.md](partner-install.md), README "Model provider"). Regional aggregates in the tool results are sent to the provider when a question needs them. With real tables, the data-sharing agreement lists the providers allowed (`allowed_model_providers`, `model_hosts`), and the build, the tools and the web app refuse any other. The evaluation status above applies to the default provider; no other model has been evaluated, and the evaluation report records the provider it ran with.
 
 ## Guardrails
 
