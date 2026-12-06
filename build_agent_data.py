@@ -209,6 +209,10 @@ def build(app: Path, out: Path, demo: bool = False, catalogue_csv: Path | None =
         min_cell = small_cells.threshold(manifest.get("min_cell"))
         for name, rule in small_cells.RULES.items():
             rule(pd.read_csv(tmp / name), min_cell).to_csv(tmp / name, index=False)
+        # A round's intervention, capacity and total means would give back a hidden cost by intervention: hidden too.
+        items = pd.read_csv(tmp / "cost_household_items.csv")
+        for name in small_cells.ROUND_MEANS:
+            small_cells.protect_round_means(name, pd.read_csv(tmp / name), items, min_cell).to_csv(tmp / name, index=False)
         rounds = pd.read_csv(app_data / "rounds.csv").rename(columns={"round": "round_no"}).rename(columns={"label": "round"})
         rounds[ROUND_COLS].to_csv(tmp / "rounds.csv", index=False)
         catalogue_path = tmp / "indicator_catalog.csv"
