@@ -87,13 +87,15 @@ def test_the_union_of_all_tool_results_without_duplicates():
 def test_cautions_are_shown_even_when_the_model_declines():
     client = ScriptedClient([])
 
-    def runner(**kw):
-        by_name = {t.name: t for t in kw["tools"]}
-        by_name["compare_rounds"].call({"indicator": "fcs_pb", "round_a": "R09", "round_b": "R10"})
-        yield NS(content=[], stop_reason="refusal", usage=NS(input_tokens=1, output_tokens=1, cache_read_input_tokens=0,
-                                                             cache_creation_input_tokens=0))
+    def create(**kw):
+        usage = NS(input_tokens=1, output_tokens=1, cache_read_input_tokens=0, cache_creation_input_tokens=0)
+        if len(kw["messages"]) == 1:  # first the tool call, then the refusal
+            call = NS(type="tool_use", id="toolu_1", name="compare_rounds",
+                      input={"indicator": "fcs_pb", "round_a": "R09", "round_b": "R10"})
+            return NS(content=[call], stop_reason="tool_use", usage=usage)
+        return NS(content=[], stop_reason="refusal", usage=usage)
 
-    client.beta.messages.tool_runner = runner
+    client.beta.messages.create = create
     a = WfpAgent(client=client).ask("q")
     assert a.refused and has(a.cautions, "Different series")
 

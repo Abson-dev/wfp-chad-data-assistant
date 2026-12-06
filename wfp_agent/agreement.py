@@ -7,6 +7,11 @@ WFP_AGREEMENT. It names the signed document by its SHA-256, so anyone holding th
 check which agreement covers the data. Synthetic or demo tables never need an agreement.
 
 When the agreement ends, the real tables must go: `python build_agent_data.py --purge` deletes them.
+
+The agreement also says which model providers may receive the aggregates (allowed_model_providers): "anthropic" (the
+Anthropic API), "local" (a model server on this computer, or on a host listed in model_hosts, such as a server on
+the partner's premises). Real data are refused when the configured provider (wfp_agent/llm.py) is not allowed. An
+agreement recorded before this field allows "anthropic" only, as before.
 """
 from __future__ import annotations
 
@@ -37,7 +42,7 @@ def is_synthetic(data: Path) -> bool:
     return info.is_file() and bool(json.loads(info.read_text(encoding="utf-8")).get("synthetic"))
 
 
-def check_agreement(path: Path | None = None, today: dt.date | None = None) -> dict:
+def check_agreement(path: Path | None = None, today: dt.date | None = None, provider=None) -> dict:
     """The recorded agreement if it is complete and in force; otherwise AgreementError with the reason."""
     path = path or agreement_path()
     today = today or dt.date.today()
@@ -76,7 +81,35 @@ def check_agreement(path: Path | None = None, today: dt.date | None = None) -> d
         raise refuse("authorised_roles is empty")
     if str(a.get("exclusions", "")).strip():
         raise refuse("exclusions are not supported yet: the tables could hold excluded data")
+    why = provider_refusal(a, provider)
+    if why:
+        raise refuse(why)
     return a
+
+
+def provider_refusal(a: dict, provider=None) -> str:
+    """Why the agreement does not cover the configured model provider, or "" when it does. provider: an llm.Config
+    (default: the environment's)."""
+    from . import llm
+
+    cfg = provider or llm.config()
+    allowed = a.get("allowed_model_providers", ["anthropic"])
+    if not isinstance(allowed, list) or not all(isinstance(x, str) for x in allowed):
+        return "allowed_model_providers must be a list such as [\"anthropic\"] or [\"local\"]"
+    allowed = {x.strip().lower() for x in allowed}
+    hosts = {str(h).strip().lower() for h in a.get("model_hosts", []) or []}
+    host = cfg.host
+    if cfg.provider == llm.ANTHROPIC:
+        if "anthropic" not in allowed:
+            return "the configured model provider, anthropic, is not in allowed_model_providers"
+        if host != llm.ANTHROPIC_HOST and host not in hosts:
+            return f"the model requests would go to {host or 'an unknown host'}, which is not in model_hosts"
+        return ""
+    if "local" not in allowed:
+        return f"the configured model provider, {cfg.provider} (local), is not in allowed_model_providers"
+    if host not in llm.LOCAL_HOSTS | hosts:
+        return f"the model server {host or '(no host)'} is neither this computer nor a host listed in model_hosts"
+    return ""
 
 
 def require(data: Path) -> None:

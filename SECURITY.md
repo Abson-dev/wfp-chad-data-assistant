@@ -18,7 +18,7 @@ Please report a vulnerability, or any survey data you find in this repository, p
 
 ## What it does not protect
 
-- **Regional aggregates leave the computer.** They are sent to the Anthropic API when a question needs them. Agree this with WFP first.
+- **Regional aggregates leave the computer.** They are sent to the model provider when a question needs them: the Anthropic API by default, or the model server set by `WFP_AGENT_BASE_URL`. Agree this with WFP first. Real tables are refused when the agreement record does not allow the configured provider (`allowed_model_providers`, `model_hosts`).
 - **The state folder holds everything.** `accounts.sqlite` keeps the accounts, the chats (which quote regional values) and the log, and `feedback.jsonl` the opinions. On Windows the folder is `%LOCALAPPDATA%\wfp-chad-data-assistant`, out of OneDrive; `WFP_AGENT_STATE` moves it. Anyone who can read that folder can read the chats: keep it on an encrypted, access-controlled disk, and out of shared or synced folders.
 - **No second factor and no password reset by email.** A forgotten password is reset by the administrator.
 - **The per-address limit needs a trusted proxy** to be meaningful behind one, since every request then comes from the proxy's address.

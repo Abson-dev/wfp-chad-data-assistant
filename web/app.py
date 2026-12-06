@@ -32,7 +32,7 @@ sys.path.insert(0, str(AGENT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from accounts import AccountError, Accounts, default_state  # noqa: E402
 
-from wfp_agent import agreement, tools  # noqa: E402
+from wfp_agent import agreement, llm, tools  # noqa: E402
 
 STATIC = Path(__file__).with_name("static")
 # Accounts, chats, daily counts, feedback and the security log stay on this computer, never in the repository
@@ -303,6 +303,8 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
 
 def friendly_error(e: Exception) -> str:
     name = type(e).__name__
+    if isinstance(e, llm.ProviderError):  # a local or other model server: its message names the host, no internals
+        return str(e) + (" Try again, or narrow the question." if isinstance(e, llm.ProviderTimeout) else "")
     if name == "AuthenticationError" or "authentication" in str(e).lower():
         return "The Anthropic API key is missing or not valid. Set ANTHROPIC_API_KEY and restart."
     if "credit balance" in str(e).lower():
