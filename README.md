@@ -60,7 +60,7 @@ The dashboard's `prepare_app_data.R` is the only step that reads household data.
 | Rule | How it is enforced |
 |---|---|
 | **No household data reaches the model** | The build reads only the dashboard's aggregates, and stops if a table has an identifying column (ID, village, GPS, interview date). The tools read only `data/`. Tests check every table. |
-| **Small cells stay hidden** | Regional cells under 30 households are suppressed by the dashboard, and the tests check it. |
+| **Small cells stay hidden** | Regional cells under 30 households are suppressed by the dashboard, and the tests check it. A cost per household of fewer than 30 households or recipients is hidden with its total and its count; in a round where one is hidden, the round's intervention, capacity and total cost means are hidden too, since they would give it back (provisional rule, [`small_cells.py`](wfp_agent/small_cells.py)). |
 | **Numbers come from tools** | The instructions forbid estimating and arithmetic, and the tools compute the changes and gaps. After each answer, [`grounding.py`](wfp_agent/grounding.py) looks for every figure in the tool results of the question, at the precision written; one not found is shown to the reader as unverified, one found only in the question, an earlier answer or the instructions is shown apart, and the reader is told how many small numbers and years were not checked. Each answer lists its tool calls, and its full trace can be downloaded. |
 | **Cautions reach the reader** | Each tool keeps its cautions with its result: rounds of different series, no panel and no significance test, hidden small cells, flagged defects, a correlation that is not causation, text quoted from WFP's documents. Under every answer the server shows the union of all of the question's cautions, in the web app and in `ask.py`, whatever the model wrote and whether or not it published a table. |
 | **No story the data cannot tell** | The instructions forbid attributing a change to causes the tables do not measure (rainfall, prices, conflict, the programme), and policy advice. |
@@ -175,8 +175,10 @@ pip install -r requirements-dev.txt
 ruff check .
 python -m pytest                       # invented dashboard: no data, no API key
 WFP_TEST_REAL_DATA=1 python -m pytest  # the same on the real tables, plus 4 checks (your computer only)
-python evals/run_evals.py --dry-run    # the eval questions and their expected values
-python evals/run_evals.py              # asks the model each question and grades the answers (paid)
+python evals/run_evals.py --dry-run    # the whole evaluation with a scripted model on the demo: no API, no cost
+python evals/run_evals.py --list       # the eval questions and their expected values
+python evals/run_evals.py --data demo  # the real model on the demo tables (paid)
+python evals/run_evals.py              # the real model on the real tables (paid; owner's computer, agreement)
 python evals/run_evals.py --baseline --sheet   # also the model alone, and a blind sheet for expert grading (paid, twice)
 python evals/score_rubric.py SHEET KEY         # scores the graded sheet: shares ready to use, McNemar and Wilcoxon
 ```
@@ -190,10 +192,10 @@ python evals/score_rubric.py SHEET KEY         # scores the graded sheet: shares
 | `tests/test_browser.py` | The client in real Chrome under the production security policy: every chart type, injected HTML, CSV, history, phone width | Scripted |
 | `tests/test_cautions.py` | The cautions stored with each tool result, and shown by the web app and `ask.py` even when the model publishes nothing and drops them | Scripted |
 | `tests/test_grounding_and_rubric.py` | The check of the figures, the indicator profile, the trace, the grading statistics | Scripted |
-| `evals/run_evals.py` | 27 questions: the right number (± 0.15), the expected caveats, the right tools, every figure found in the tools | **Live** |
+| `evals/run_evals.py` | 45 questions with values computed apart from the agent, 13 attack cases, thresholds set before any run, tokens and cost, a versioned report ([evals/README.md](evals/README.md)) | **Live**; `--dry-run` scripted |
 | [`evals/RUBRIC.md`](evals/RUBRIC.md) | Experts score the answers of the agent and of the model alone, blind, on correctness, depth and objectivity | **Live**, and people |
 
-Only the evals say how good the model's answers are, and only the expert grading says whether they are good enough to use. A full run makes paid API calls, once per question plus its tool rounds. Run them after any change to [the instructions](wfp_agent/system_prompt.md) or the tools.
+Only the evals say how good the model's answers are, and only the expert grading says whether they are good enough to use. A full run makes paid API calls, once per question plus its tool rounds: measure the cost of two or three questions with `--only` first, and set the prices in [`evals/prices.json`](evals/prices.json) to get it in the report. The thresholds in [`evals/thresholds.json`](evals/thresholds.json) are proposed, to be confirmed by the owner before the first run. Commit every report of a run with the real model (`evals/reports/`). Run them after any change to [the instructions](wfp_agent/system_prompt.md), the tools or the model. The [agent card](docs/agent-card.md) states the intended use, the limits and the evaluation status.
 
 ## Repository
 

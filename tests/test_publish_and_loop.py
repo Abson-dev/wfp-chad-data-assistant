@@ -195,4 +195,5 @@ def test_every_eval_question_is_well_formed():
     for calls in q["must_call"]:
         assert not calls or set(calls.split("|")) <= names
     known = set(pd.read_csv(tools.DATA / "indicator_catalog.csv")["id"])
-    assert set(q.loc[q["indicator"] != "", "indicator"]) <= known
+    recipes = [r.split(":") for cell in q["expected_from"] for r in cell.split(";") if r]
+    assert {r[1] for r in recipes if r[0] in ("ind", "indc", "chg", "top", "na")} <= known

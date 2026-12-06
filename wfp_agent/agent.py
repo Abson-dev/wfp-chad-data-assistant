@@ -45,8 +45,8 @@ class Answer:
     # server whatever the model wrote and whether or not it published a table. A question answered without any tool
     # call carries over the cautions of the earlier answer, labelled as such (carried_cautions).
     cautions: list[str] = field(default_factory=list)
-    # Tokens by kind: input not read from the cache, output, cache reads and cache writes. input_tokens above is the sum
-    # of the three kinds of input.
+    # Tokens by kind, for the cost of a question: input not read from the cache, output, cache reads and cache writes.
+    # input_tokens above is the sum of the three kinds of input.
     usage: dict = field(default_factory=dict)
 
 
