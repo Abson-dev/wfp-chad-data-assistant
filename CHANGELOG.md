@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Added:** the cautions of the tool results reach the reader whatever the model writes. Each tool keeps its cautions with its result (rounds of different series, no panel and no significance test, hidden small cells, flagged defects, correlation is not causation, text quoted from WFP's documents), and the web app and `ask.py` show under every answer the union of all of the question's cautions, even when the model publishes nothing. The answer, the saved chat, the trace and the feedback carry them.
 - **Added:** a data-sharing agreement lock (`wfp_agent/agreement.py`). Real tables are built, read by the tools and served by the web app only while `agreement.local.json` records a complete agreement in force, with the SHA-256 of the signed document; `build_agent_data.py --purge` deletes them when it ends. Synthetic tables need nothing. **Breaking for real-data users:** create `agreement.local.json` from the example before the next run.
 - **Fixed:** a line over rounds that would join lean-season and post-harvest rounds is now refused whatever the period column is called (`round_id` passed the check before), and with any series other than `series`.
 - **Fixed:** `describe_variable` and `compare_original` no longer give the model a minimum or a maximum, each of which is a single household's value; the build drops those columns from every table.

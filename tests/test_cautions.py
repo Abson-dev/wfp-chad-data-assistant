@@ -1,0 +1,129 @@
+"""The cautions of the tool results reach the reader whatever the model writes: each tool stores its cautions with its
+result, and the server shows the union of all of a question's cautions under the answer (web app and ask.py)."""
+from types import SimpleNamespace as NS
+
+from scripted_model import ScriptedClient
+from webutil import scripted, signed_in, sse
+
+import ask
+from wfp_agent import tools
+from wfp_agent.agent import Answer, WfpAgent
+
+
+def has(cautions, *words):
+    return any(all(w in c for w in words) for c in cautions)
+
+
+# ---- Each tool stores its cautions with its result ---------------------------------------------------------
+
+def test_comparing_rounds_of_two_series_stores_the_caution_with_the_result():
+    rid = tools.compare_rounds.call({"indicator": "fcs_pb", "round_a": "R09", "round_b": "R10"}).split()[1]
+    stored = tools.RESULTS[rid]["cautions"]
+    assert has(stored, "Different series", "not comparable")
+    assert has(stored, "no significance test")
+
+
+def test_comparing_rounds_of_one_series_has_no_series_caution():
+    rid = tools.compare_rounds.call({"indicator": "fcs_pb", "round_a": "R08", "round_b": "R10"}).split()[1]
+    stored = tools.RESULTS[rid]["cautions"]
+    assert not has(stored, "Different series") and has(stored, "no significance test")
+
+
+def test_suppressed_regions_and_flags_are_cautions():
+    rid = tools.rank_regions.call({"indicator": "fcs_pb", "round_id": "R10"}).split()[1]
+    assert has(tools.RESULTS[rid]["cautions"], "1 regional cell", "fewer than 30 households")
+    tools.begin_question()
+    rid = tools.get_indicator.call({"indicator": "lcs_em"}).split()[1]
+    flagged = tools.RESULTS[rid]["rows"].query("flagged")
+    assert len(flagged)
+    reason = flagged["flag_reason"].iloc[0]
+    assert has(tools.RESULTS[rid]["cautions"], flagged["round_id"].iloc[0], "known defect", reason)
+
+
+def test_a_correlation_is_not_causation():
+    rid = tools.relate_indicators.call({"indicator_x": "fcs_pb", "indicator_y": "rcsi_mean", "round_id": "R10"}).split()[1]
+    assert has(tools.RESULTS[rid]["cautions"], "not causation")
+
+
+def test_quoted_document_text_is_a_caution_even_without_a_stored_table():
+    doc = tools._table("documents.csv")["doc_id"].iloc[0]
+    tools.read_document.call({"document": doc, "pages": "1"})
+    assert has(tools.question_cautions(), "quoted from WFP's published documents")
+    tools.begin_question()
+    rid = tools.search_documents.call({"query": "cost"}).split()[1]
+    assert has(tools.RESULTS[rid]["cautions"], "quoted from WFP's published documents")
+
+
+def test_a_refused_call_adds_no_caution():
+    tools.compare_rounds.call({"indicator": "nope", "round_a": "R09", "round_b": "R10"})
+    tools.rank_regions.call({"indicator": "fcs_pb", "round_id": "R10, R09"})
+    assert tools.question_cautions() == []
+
+
+# ---- The agent returns the union, whatever the model writes ------------------------------------------------
+
+def test_the_caution_reaches_the_reader_when_the_model_publishes_nothing():
+    """The model calls a tool with a caution, then answers without publishing and without the caution."""
+    a = WfpAgent(client=ScriptedClient([[("compare_rounds", {"indicator": "fcs_pb", "round_a": "R09", "round_b": "R10"})]],
+                                       "It rose.")).ask("Did it rise?")
+    assert a.text == "It rose." and not tools.PUBLISHED
+    assert has(a.cautions, "Different series", "not comparable") and has(a.cautions, "no significance test")
+
+
+def test_the_union_of_all_tool_results_without_duplicates():
+    script = [[("compare_rounds", {"indicator": "fcs_pb", "round_a": "R09", "round_b": "R10"}),
+               ("compare_rounds", {"indicator": "fcs_poor", "round_a": "R09", "round_b": "R10"})],
+              [("rank_regions", {"indicator": "fcs_pb", "round_id": "R10"})],
+              [("publish_result", {"result_id": "R3", "chart": "bar", "x": "region", "y": "value"})]]
+    a = WfpAgent(client=ScriptedClient(script, "Bars.")).ask("?")
+    assert a.published["result_id"] == "R3"
+    # The published table is the ranking; the cautions of the unpublished comparisons still reach the reader.
+    assert has(a.cautions, "Different series") and has(a.cautions, "fewer than 30 households")
+    assert len(a.cautions) == len(set(a.cautions))
+
+
+def test_cautions_are_shown_even_when_the_model_declines():
+    client = ScriptedClient([])
+
+    def runner(**kw):
+        by_name = {t.name: t for t in kw["tools"]}
+        by_name["compare_rounds"].call({"indicator": "fcs_pb", "round_a": "R09", "round_b": "R10"})
+        yield NS(content=[], stop_reason="refusal", usage=NS(input_tokens=1, output_tokens=1, cache_read_input_tokens=0,
+                                                             cache_creation_input_tokens=0))
+
+    client.beta.messages.tool_runner = runner
+    a = WfpAgent(client=client).ask("q")
+    assert a.refused and has(a.cautions, "Different series")
+
+
+def test_a_new_question_forgets_the_earlier_cautions():
+    agent = WfpAgent(client=ScriptedClient([[("compare_rounds", {"indicator": "fcs_pb", "round_a": "R09", "round_b": "R10"})]]))
+    assert has(agent.ask("one").cautions, "Different series")
+    agent.client.script = [[("list_rounds", {})]]
+    assert set(agent.ask("two").cautions) <= {tools.DEMO_CAUTION}
+
+
+# ---- The web app and the command line show them ------------------------------------------------------------
+
+def test_the_web_answer_carries_and_keeps_the_cautions(tmp_path):
+    c = signed_in(tmp_path, scripted([[("compare_rounds", {"indicator": "fcs_pb", "round_a": "R09", "round_b": "R10"})]],
+                                     "It rose."))
+    last = sse(c.post("/api/chat/stream", json={"question": "rise?"}))[-1]
+    assert last["type"] == "answer" and has(last["cautions"], "Different series")
+    turn = c.get(f"/api/chats/{last['chat_id']}").json()["turns"][0]
+    assert turn["cautions"] == last["cautions"]
+
+
+def test_the_fixed_example_shows_its_cautions(tmp_path):
+    c = signed_in(tmp_path)
+    turn = c.post("/api/example").json()["turn"]
+    assert has(turn["cautions"], "no significance test")
+
+
+def test_the_command_line_prints_the_cautions(capsys):
+    a = Answer("It rose.", cautions=["Different series (lean season vs post-harvest): not comparable as a trend."])
+    ask.show(a, sources=False)
+    out = capsys.readouterr().out
+    assert "Read with care" in out and "- Different series (lean season vs post-harvest)" in out
+    ask.show(Answer("Nothing to say."), sources=False)
+    assert "Read with care" not in capsys.readouterr().out

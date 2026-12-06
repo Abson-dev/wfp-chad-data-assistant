@@ -3,7 +3,9 @@
 Every tool reads the aggregate and metadata tables in data/ (built by build_agent_data.py from the
 dashboard of the merging repository). None of them can open a household file, so nothing the model sees
 is a household record. Each call is logged in TRACE so the answer can show where its numbers came from,
-and each table it returns is kept under a result id that publish_result can show to the reader.
+and each table it returns is kept under a result id that publish_result can show to the reader. The cautions of a
+result (different series, hidden cells, flags, quoted text...) are kept with it and in CAUTIONS, and the server shows
+them under the answer whatever the model writes.
 """
 from __future__ import annotations
 
@@ -29,6 +31,8 @@ TRACE: list[dict] = []
 OUTPUTS: list[str] = []
 RESULTS: dict[str, dict] = {}
 PUBLISHED: list[dict] = []
+# What the reader must be told about this question's tool results; shown by the server, not left to the model.
+CAUTIONS: list[str] = []
 ON_EVENT: list[Callable[[dict], None]] = []
 MAX_ROWS = LIMITS["max_rows_to_model"]
 FIGURES = ("as_merged", "with_corrections")
@@ -60,6 +64,7 @@ def begin_question(on_event: Callable[[dict], None] | None = None) -> None:
     OUTPUTS.clear()
     RESULTS.clear()
     PUBLISHED.clear()
+    CAUTIONS.clear()
     ON_EVENT[:] = [on_event] if on_event else []
 
 
@@ -100,15 +105,62 @@ def _csv(df: pd.DataFrame) -> str:
     return df.to_csv(index=False, float_format="%.2f")
 
 
-def _result(df: pd.DataFrame, call: dict, title: str, head: str = "") -> str:
-    """Keep a table for publish_result and return it to the model with its result id."""
+def _result(df: pd.DataFrame, call: dict, title: str, head: str = "", cautions: list[str] | tuple = ()) -> str:
+    """Keep a table for publish_result, with its cautions, and return it to the model with its result id."""
     text = _csv(df)
     if len(df) > MAX_ROWS:
         return text
     rid = f"R{len(RESULTS) + 1}"
-    RESULTS[rid] = {"id": rid, "rows": df.reset_index(drop=True), "title": title, "tool": call["tool"], "args": call["args"]}
+    kept = _caution(*([DEMO_CAUTION] if _is_demo() else []), *cautions)
+    RESULTS[rid] = {"id": rid, "rows": df.reset_index(drop=True), "title": title, "tool": call["tool"], "args": call["args"],
+                    "cautions": kept}
     demo = "# SYNTHETIC DEMO DATA: every value is invented. Say so in your answer.\n" if _is_demo() else ""
     return f"result_id: {rid}\n{demo}{head}{text}"
+
+
+# ---- Cautions for the reader -----------------------------------------------------------------------------
+# The server shows them under the answer (web app and ask.py), whatever the model writes and whether it publishes.
+
+DEMO_CAUTION = "SYNTHETIC DEMO DATA: every value is invented."
+NO_TEST = "A change between rounds is a difference between two samples: no panel, no significance test."
+OTHER_SERIES = "Different series ({a}: {sa}; {b}: {sb}): not comparable as a trend."
+HIDDEN_REGIONS = "{n} regional cell(s) hidden: fewer than 30 households."
+HIDDEN_SMALL = "Counts under 5 households are hidden."
+HIDDEN_COSTS = "Cost cells under 30 households or recipients are hidden."
+ASSOCIATION = "A correlation between regions is a descriptive association: not causation, not a household result."
+QUOTED_CAUTION = ("Text quoted from WFP's published documents: WFP's statement, to be cited with its title and page, "
+                  "not a result of the survey data.")
+
+
+def _caution(*texts: str) -> list[str]:
+    """Record cautions for the reader of this question's answer; returns them without duplicates."""
+    kept = list(dict.fromkeys(t for t in texts if t))
+    CAUTIONS.extend(kept)
+    return kept
+
+
+def question_cautions() -> list[str]:
+    """The union, without duplicates and in the order met, of the cautions of all of this question's tool results."""
+    return list(dict.fromkeys(CAUTIONS))
+
+
+def _flag_cautions(t: pd.DataFrame) -> list[str]:
+    """One caution per round and reason for the cells flagged for a known defect (columns round_id, flagged, flag_reason)."""
+    if t.empty or "flagged" not in t.columns:
+        return []
+    f = t[t["flagged"].fillna(False).astype(bool)]
+    label = _table("rounds.csv").set_index("round_id")["round"]
+    out = []
+    for rid, reason in f[["round_id", "flag_reason"]].drop_duplicates().itertuples(index=False):
+        why = f": {reason}" if isinstance(reason, str) and reason.strip() else "."
+        out.append(f"{label.get(rid, rid)} ({rid}) flagged for a known defect{why}")
+    return out
+
+
+def _hidden_regions(t: pd.DataFrame) -> list[str]:
+    """How many regional cells of these rows are hidden for having fewer than 30 households."""
+    n = int(t[(t["breakdown"] == "region") & t["suppressed"].fillna(False).astype(bool)].shape[0])
+    return [HIDDEN_REGIONS.format(n=n)] if n else []
 
 
 @cache
@@ -210,7 +262,7 @@ def get_indicator(indicator: str, breakdown: str = "national", rounds: str = "",
     head = (f"# {info['label']} ({info['unit']}). Unweighted. as_merged = the merged file; with_corrections = the dashboard's "
             "indicative rebuild where a defect is known. flagged = known defect in that round.\n")
     cols = ["round_id", "round", "series", "group", "as_merged", "with_corrections", "households", "flagged", "flag_reason", "suppressed"]
-    return _result(t[cols], call, f"{info['label']} ({info['unit']})", head)
+    return _result(t[cols], call, f"{info['label']} ({info['unit']})", head, _hidden_regions(t) + _flag_cautions(t))
 
 
 @beta_tool
@@ -253,7 +305,7 @@ def profile_indicator(indicator: str, figures: str = "as_merged") -> str:
                          f"{names[0]}: {top(m['first'])}. {names[1]}: {top(m['second'])}.")
     if out["flagged"].any():
         lines.append("# Flagged rounds: " + ", ".join(out.loc[out["flagged"], "round_id"]) + " (see flag_reason).")
-    return _result(out, call, f"{info['label']}: profile ({col})", "\n".join(lines) + "\n")
+    return _result(out, call, f"{info['label']}: profile ({col})", "\n".join(lines) + "\n", [NO_TEST] + _flag_cautions(out))
 
 
 def indicator_profile(indicator: str, col: str = "as_merged") -> dict | None:
@@ -321,8 +373,13 @@ def compare_rounds(indicator: str, round_a: str, round_b: str, breakdown: str = 
                         "households_b": y["households"], "flagged_a": x["flagged"], "flagged_b": y["flagged"]})
     out = out.reset_index().sort_values("change", ascending=False)
     series = _table("rounds.csv").set_index("round_id")["series"]
-    note = "" if series[ra[0]] == series[rb[0]] else " Different series (lean season vs post-harvest): not comparable as a trend."
-    return _result(out, call, f"{indicator}: {ra[0]} to {rb[0]} ({col})", f"# {indicator} ({col}): {ra[0]} -> {rb[0]}.{note}\n")
+    same = series[ra[0]] == series[rb[0]]
+    note = "" if same else " Different series (lean season vs post-harvest): not comparable as a trend."
+    both = t[t["round_id"].isin([ra[0], rb[0]])]
+    cautions = [] if same else [OTHER_SERIES.format(a=ra[0], sa=series[ra[0]], b=rb[0], sb=series[rb[0]])]
+    cautions += [NO_TEST] + _hidden_regions(both) + _flag_cautions(both)
+    return _result(out, call, f"{indicator}: {ra[0]} to {rb[0]} ({col})", f"# {indicator} ({col}): {ra[0]} -> {rb[0]}.{note}\n",
+                   cautions)
 
 
 @beta_tool
@@ -355,7 +412,8 @@ def rank_regions(indicator: str, round_id: str, figures: str = "as_merged") -> s
     out["gap"] = out["value"] - out["all_surveyed"]
     suppressed = int(t[(t["breakdown"] == "region") & t["suppressed"]].shape[0])
     head = f"# {suppressed} region(s) suppressed (under 30 households).\n" if suppressed else ""
-    return _result(out.sort_values("value", ascending=False), call, f"{indicator} by region, {rid[0]}", head)
+    return _result(out.sort_values("value", ascending=False), call, f"{indicator} by region, {rid[0]}", head,
+                   _hidden_regions(t) + _flag_cautions(reg))
 
 
 @beta_tool
@@ -390,7 +448,7 @@ def relate_indicators(indicator_x: str, indicator_y: str, round_id: str) -> str:
     pearson = out[indicator_x].corr(out[indicator_y])
     spearman = out[indicator_x].rank().corr(out[indicator_y].rank())
     head = f"# {len(out)} regions, {rid[0]}. Pearson r = {pearson:.2f}, Spearman rho = {spearman:.2f}.\n"
-    return _result(out, call, f"{indicator_x} and {indicator_y} by region, {rid[0]}", head)
+    return _result(out, call, f"{indicator_x} and {indicator_y} by region, {rid[0]}", head, [ASSOCIATION])
 
 
 @beta_tool
@@ -487,7 +545,8 @@ def get_household_costs(view: str = "by_round", round_id: str = "", keyword: str
         t = _table("rounds.csv")[["round_id", "round"]].merge(t, on="round_id")
     head = ("# Costs per household come from IFPRI's community and household templates and WFP's cost data (merging repository, "
             "costs/). XAF. Unweighted. See the cost rules in your instructions.\n")
-    return _result(t, call, title, head)
+    hidden = "suppressed" in t.columns and bool(t["suppressed"].fillna(False).astype(bool).any())
+    return _result(t, call, title, head, [HIDDEN_COSTS] if hidden else [])
 
 
 @beta_tool
@@ -601,7 +660,8 @@ def compare_original(variable: str = "", round_id: str = "") -> str:
         head = (f"# {name}, {rid[0]}: status {st}. One row per pair of raw code and merged code; households blank under 5; "
                 "same_code False = recoded.\n")
         cols = ["raw_code", "raw_label", "merged_code", "merged_label", "households", "pct_of_raw_code", "same_code"]
-        return _result(codes[cols], call, f"How the codes of {name} were merged, {rid[0]}", head)
+        return _result(codes[cols], call, f"How the codes of {name} were merged, {rid[0]}", head,
+                       [HIDDEN_SMALL] if codes["households"].isna().any() else [])
     out = rounds.merge(rows, on="round_id")
     if rid:
         out = out[out["round_id"].isin(rid)]
@@ -654,7 +714,8 @@ def describe_variable(variable: str, round_id: str = "") -> str:
     cov = cov[cov["variable"] == name][["round_id", "pct"]].rename(columns={"pct": "pct_answered"})
     t = t.merge(cov, on="round_id", how="left")
     head = f"# {name}: {m['label'].iloc[0]} ({m['family'].iloc[0]}, {kind}). Value labels: {m['value_labels'].iloc[0]}\n"
-    return _result(t, call, f"{name} by round", head)
+    hidden = "suppressed" in t.columns and bool(t["suppressed"].fillna(False).astype(bool).any())
+    return _result(t, call, f"{name} by round", head, [HIDDEN_SMALL] if hidden else [])
 
 
 @beta_tool
@@ -864,7 +925,7 @@ def search_documents(query: str = "", document: str = "") -> str:
     out = out[["doc_id", "title", "page", "matched", "excerpt"]]
     head = (QUOTED + f"# {len(p)} pages match; the best {len(out)}, by number of query words matched ({len(terms)} asked). "
             "Read a whole page with read_document before quoting a figure out of its context.\n")
-    return _result(out, call, f"WFP documents: {query}", head)
+    return _result(out, call, f"WFP documents: {query}", head, [QUOTED_CAUTION])
 
 
 def _page_numbers(pages: str, last: int) -> list[int] | None:
@@ -916,6 +977,8 @@ def read_document(document: str, pages: str = "") -> str:
             note += " The text was cut to the size limit: ask for fewer pages."
             break
     demo = "# SYNTHETIC DEMO DATA: every value is invented. Say so in your answer.\n" if _is_demo() else ""
+    # Not a table kept for publishing: the caution is recorded for the answer all the same.
+    _caution(*([DEMO_CAUTION] if _is_demo() else []), QUOTED_CAUTION)
     empty = [n for n in wanted if n not in set(p["page"])]
     gaps = f" Pages without text (images or blank): {empty}." if empty else ""
     return (f"{demo}{QUOTED}# {doc['title']} ({doc['doc_id']}; {doc['topic']}), {doc['pages']} pages. Pages {wanted}.{gaps}{note}\n"

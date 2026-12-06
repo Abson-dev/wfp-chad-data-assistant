@@ -62,6 +62,7 @@ The dashboard's `prepare_app_data.R` is the only step that reads household data.
 | **No household data reaches the model** | The build reads only the dashboard's aggregates, and stops if a table has an identifying column (ID, village, GPS, interview date). The tools read only `data/`. Tests check every table. |
 | **Small cells stay hidden** | Regional cells under 30 households are suppressed by the dashboard, and the tests check it. |
 | **Numbers come from tools** | The instructions forbid estimating and arithmetic, and the tools compute the changes and gaps. After each answer, [`grounding.py`](wfp_agent/grounding.py) looks for every figure in the tool results, at the precision written; one not found is shown to the reader as unverified. Each answer lists its tool calls, and its full trace can be downloaded. |
+| **Cautions reach the reader** | Each tool keeps its cautions with its result: rounds of different series, no panel and no significance test, hidden small cells, flagged defects, a correlation that is not causation, text quoted from WFP's documents. Under every answer the server shows the union of all of the question's cautions, in the web app and in `ask.py`, whatever the model wrote and whether or not it published a table. |
 | **No story the data cannot tell** | The instructions forbid attributing a change to causes the tables do not measure (rainfall, prices, conflict, the programme), and policy advice. |
 | **Known defects are visible** | Every figure comes as merged and with the dashboard's indicative corrections, with a flag and its reason where a defect is known. |
 | **Charts cannot mislead on season** | The server refuses a line joining the lean-season (PDM) rounds to the post-harvest rounds, a chart with duplicate rows, and non-numeric axes. |
@@ -169,6 +170,7 @@ python evals/score_rubric.py SHEET KEY         # scores the graded sheet: shares
 | `tests/test_publish_and_loop.py` | Chart checks and the agent loop, through the real tools with [scripted replies](tests/scripted_model.py) | Scripted |
 | `tests/test_web.py`, `tests/test_web_pages.py` | Accounts, sign-in, locks, sessions, private chats, temporary passwords, the administrator's command line, streaming, limits; the example, the information pages, the feedback | Scripted |
 | `tests/test_browser.py` | The client in real Chrome under the production security policy: every chart type, injected HTML, CSV, history, phone width | Scripted |
+| `tests/test_cautions.py` | The cautions stored with each tool result, and shown by the web app and `ask.py` even when the model publishes nothing and drops them | Scripted |
 | `tests/test_grounding_and_rubric.py` | The check of the figures, the indicator profile, the trace, the grading statistics | Scripted |
 | `evals/run_evals.py` | 27 questions: the right number (± 0.15), the expected caveats, the right tools, every figure found in the tools | **Live** |
 | [`evals/RUBRIC.md`](evals/RUBRIC.md) | Experts score the answers of the agent and of the model alone, blind, on correctness, depth and objectivity | **Live**, and people |
