@@ -9,6 +9,9 @@ From this folder, in the wfp-agent (or ensa-agent) environment:
   python build_agent_data.py --app path/to/app     # another copy of the dashboard folder
   python build_agent_data.py --demo                # the dashboard's synthetic demo_data/ instead of data/
   python build_agent_data.py --documents path      # another folder of WFP documents (PDF or text)
+  python build_agent_data.py --purge               # delete the real tables, for example when the agreement ends
+
+Building from real data needs a valid data-sharing agreement recorded in agreement.local.json (see wfp_agent/agreement.py).
 
 It also extracts the text of WFP's published documents (resilience evaluations, country plans, the Sahel
 programme's cost-benefit analyses), by default from ../documents/WFP resilience documents, with pdftotext
@@ -30,6 +33,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
+
+from wfp_agent import agreement
 
 AGENT = Path(__file__).resolve().parent
 DEFAULT_APP = AGENT.parent / "WFP_Chad_Cost_Benefit_Analysis_data_merging" / "app"
@@ -181,6 +186,11 @@ def build(app: Path, out: Path, demo: bool = False, catalogue_csv: Path | None =
     """app: the dashboard's app/ folder (data/ or demo_data/, config/, R/utils.R). catalogue_csv skips Rscript.
     costs_dir: the merging repository's costs/ folder (default: next to app/). documents: a folder of WFP documents
     (PDF, or text with form feeds between pages); None or a missing folder builds no documents."""
+    if not demo:
+        try:
+            agreement.check_agreement()
+        except agreement.AgreementError as e:
+            raise SystemExit(str(e)) from None
     costs_dir = costs_dir or app.parent / "costs"
     app_data = app / ("demo_data" if demo else "data")
     if not app_data.exists():
@@ -237,7 +247,11 @@ if __name__ == "__main__":
     p.add_argument("--documents", type=Path, default=Path(os.environ.get("WFP_DOCUMENTS", DEFAULT_DOCS)),
                    help="folder of WFP documents to search (PDF or text)")
     p.add_argument("--no-documents", action="store_true", help="build without the WFP documents")
+    p.add_argument("--purge", action="store_true", help="delete the real tables in data/ (when the agreement ends) and stop")
     a = p.parse_args()
+    if a.purge:
+        raise SystemExit(f"Deleted {agreement.purge(OUT)} entries of real tables in {OUT}." if not agreement.is_synthetic(OUT)
+                         else f"{OUT} holds synthetic tables: nothing to purge.")
     docs = None if a.no_documents else a.documents
     if docs is not None and not docs.is_dir():
         print(f"No documents folder at {docs}: the assistant will have no WFP documents.")

@@ -32,7 +32,7 @@ sys.path.insert(0, str(AGENT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from accounts import AccountError, Accounts, default_state  # noqa: E402
 
-from wfp_agent import tools  # noqa: E402
+from wfp_agent import agreement, tools  # noqa: E402
 
 STATIC = Path(__file__).with_name("static")
 # Accounts, chats, daily counts, feedback and the security log stay on this computer, never in the repository
@@ -71,7 +71,11 @@ def open_accounts(state: Path | None = None) -> Accounts:
 
 
 def check_startup(accounts: Accounts) -> None:
-    """The app never runs without an account to sign in with."""
+    """The app never runs without an account to sign in with, nor on real tables without a valid agreement."""
+    try:
+        agreement.require(tools.DATA)
+    except agreement.AgreementError as e:
+        raise SystemExit(str(e)) from None
     if accounts.count_active() == 0:
         raise SystemExit('No account yet. Create the first one: python manage_users.py add you@example.org --name "Your Name" --admin')
 
