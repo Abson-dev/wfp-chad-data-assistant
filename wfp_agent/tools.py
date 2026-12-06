@@ -197,6 +197,10 @@ def _split(s: str) -> list[str]:
     return [x.strip() for x in s.split(",") if x.strip()]
 
 
+def _row_text(row) -> str:
+    """All the cells of a row as one text, missing cells left out (works with pandas 2 and 3)."""
+    return " ".join(str(v) for v in row.tolist() if not pd.isna(v))
+
 def _plain(s: str) -> str:
     s = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode().lower()
     return re.sub(r"\s+", " ", s).strip()
@@ -571,7 +575,7 @@ def get_household_costs(view: str = "by_round", round_id: str = "", keyword: str
         t = t[t["round_id"].isin(rid)]
     if keyword:
         want = _plain(keyword)
-        t = t[t.apply(lambda r: want in _plain(" ".join(r.astype(str))), axis=1)]
+        t = t[t.apply(lambda r: want in _plain(_row_text(r)), axis=1)]
     if t.empty:
         return f"No rows in {view} for round '{round_id}' and keyword '{keyword}'."
     if "round_id" in t.columns:
@@ -885,7 +889,7 @@ def search_data_issues(keyword: str = "", status: str = "", severity: str = "") 
     t = _table("issues.csv")
     if keyword:
         want = _plain(keyword)
-        t = t[t.apply(lambda r: want in _plain(" ".join(r.astype(str))), axis=1)]
+        t = t[t.apply(lambda r: want in _plain(_row_text(r)), axis=1)]
     if status:
         t = t[t["status"].str.lower() == status.strip().lower()]
     if severity:
