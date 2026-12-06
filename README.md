@@ -121,14 +121,15 @@ This needs the merging repository, its dashboard data and WFP's agreement.
    ```powershell
    setx ANTHROPIC_API_KEY "sk-ant-..."     # Windows, then open a new terminal
    ```
-3. **Dashboard data.** In the merging repository, run `app/prepare_app_data.R` after each new merged file. Keep that repository next to this folder, or set `WFP_DASHBOARD_APP` to its `app/` folder.
-4. **Tables** (under a minute; Rscript must be on the PATH to export the indicator catalogue):
+3. **Agreement record.** Real tables are built and read only while the data-sharing agreement is recorded on this computer, complete and in force. Copy `agreement.local.example.json` to `agreement.local.json` (ignored by Git) and fill it in: the agreement's reference, the data owner, dates, scope, authorised roles, and the SHA-256 of the signed document (`certutil -hashfile signed.pdf SHA256` on Windows), optionally with `signed_copy_path` so the copy is checked too. The build, the tools and the web app refuse real tables without it. When the agreement ends, delete the real tables with `python build_agent_data.py --purge`; chats and feedback in `WFP_AGENT_STATE` are not purged, delete that folder too.
+4. **Dashboard data.** In the merging repository, run `app/prepare_app_data.R` after each new merged file. Keep that repository next to this folder, or set `WFP_DASHBOARD_APP` to its `app/` folder.
+5. **Tables** (under a minute; Rscript must be on the PATH to export the indicator catalogue):
    ```bash
    python build_agent_data.py
    ```
    The build also extracts the text of WFP's published documents from `../documents/WFP resilience documents` (one subfolder per topic; set `WFP_DOCUMENTS` or `--documents` for another folder, `--no-documents` to skip). It needs poppler's `pdftotext`, which Git for Windows ships; set `WFP_PDFTOTEXT` if it is elsewhere. The PDFs and their text stay in that folder and in `data/`, out of this repository. To add a document, save its PDF in the folder (a name ending in `(WFP-0000123456)` gives its id) and rebuild.
-5. **Accounts**: `run_web.bat` asks for yours the first time (administrator). Add the others with `python manage_users.py add someone@cgiar.org --name "First Last"`, and give them the temporary password by a separate channel; `python manage_users.py list` and `audit` show the accounts and the security log.
-6. **Start**: `run_web.bat`, or `python web/app.py`.
+6. **Accounts**: `run_web.bat` asks for yours the first time (administrator). Add the others with `python manage_users.py add someone@cgiar.org --name "First Last"`, and give them the temporary password by a separate channel; `python manage_users.py list` and `audit` show the accounts and the security log.
+7. **Start**: `run_web.bat`, or `python web/app.py`.
 
 On a server that others reach, put HTTPS in front of it and set `WFP_AGENT_SECURE_COOKIE=true`: `HOST=0.0.0.0 python web/app.py`.
 
@@ -140,6 +141,7 @@ On a server that others reach, put HTTPS in front of it and set `WFP_AGENT_SECUR
 | `WFP_AGENT_MODEL` | `claude-opus-5-5` | Model |
 | `WFP_AGENT_EFFORT` | `high` | `low` to `max`; `medium` costs less and is often enough for look-ups |
 | `WFP_AGENT_DATA` | `data/` | Folder of the tables |
+| `WFP_AGREEMENT` | `agreement.local.json` | The data-sharing agreement record that real tables need |
 | `WFP_DASHBOARD_URL` | `https://abson-dev.shinyapps.io/wfp-chad-data-merging/` | The dashboard each result links back to (`#page=...`); empty for no link |
 | `WFP_DASHBOARD_APP` | `../WFP_Chad_Cost_Benefit_Analysis_data_merging/app` | The dashboard folder the build reads |
 | `WFP_AGENT_STATE` | `%LOCALAPPDATA%\wfp-chad-data-assistant` on Windows, `local/` elsewhere | Where the web app keeps the accounts, chats, feedback, daily counts and security log. Keep it out of synced folders |

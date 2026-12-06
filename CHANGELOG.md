@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Added:** a data-sharing agreement lock (`wfp_agent/agreement.py`). Real tables are built, read by the tools and served by the web app only while `agreement.local.json` records a complete agreement in force, with the SHA-256 of the signed document; `build_agent_data.py --purge` deletes them when it ends. Synthetic tables need nothing. **Breaking for real-data users:** create `agreement.local.json` from the example before the next run.
 - **Fixed:** a line over rounds that would join lean-season and post-harvest rounds is now refused whatever the period column is called (`round_id` passed the check before), and with any series other than `series`.
 - **Fixed:** `describe_variable` and `compare_original` no longer give the model a minimum or a maximum, each of which is a single household's value; the build drops those columns from every table.
 

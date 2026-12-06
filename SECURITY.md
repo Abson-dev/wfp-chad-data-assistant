@@ -6,6 +6,7 @@ Please report a vulnerability, or any survey data you find in this repository, p
 
 ## What the design protects
 
+- **Real data needs an agreement.** The build, the tools and the web app refuse real tables unless a complete data-sharing agreement in force is recorded on the computer (`agreement.local.json`, outside Git), naming the signed document by its SHA-256. `python build_agent_data.py --purge` deletes the real tables when it ends.
 - **Household data.** Only the dashboard's `prepare_app_data.R`, in the merging repository, reads the merged file, on the maintainer's computer. `build_agent_data.py` reads its aggregates and stops if any table carries an identifying column. The model and the web app see aggregates and metadata only.
 - **Small groups.** Regional cells under 30 households are suppressed, and answer counts under 5 households are hidden in the variable distributions.
 - **The browser.** Model output is inserted as text and never runs as code. A Content-Security-Policy restricts scripts to the app itself, and no asset is loaded from outside.
