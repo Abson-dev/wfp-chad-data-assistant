@@ -41,6 +41,8 @@ PDFTOTEXT_PLACES = [Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Git
 
 # Columns that would identify a household or a place below the department. None may leave the build.
 FORBIDDEN = {"ID", "hh_id", "hh_key", "uuid", "village", "Longitude", "Latitude", "SvyDate", "Nom", "nom", "telephone"}
+# A minimum or a maximum is the value of a single household: dropped from every table before the tools see it.
+EXTREMES = {"min", "max", "raw_min", "merged_min", "raw_max", "merged_max"}
 
 # Copied as they are (aggregates and metadata of the dashboard).
 COPY = {
@@ -160,6 +162,13 @@ def extract_documents(folder: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
     return index, pd.DataFrame(pages, columns=["doc_id", "page", "text"])
 
 
+def drop_extremes(path: Path) -> None:
+    """Remove the minimum and maximum columns of a table, if it has any."""
+    cols = set(pd.read_csv(path, nrows=0).columns) & EXTREMES
+    if cols:
+        pd.read_csv(path, keep_default_na=False, dtype=str).drop(columns=sorted(cols)).to_csv(path, index=False)
+
+
 def boundary_check(folder: Path) -> None:
     for f in folder.glob("*.csv"):
         bad = set(pd.read_csv(f, nrows=0).columns) & FORBIDDEN
@@ -183,6 +192,7 @@ def build(app: Path, out: Path, demo: bool = False, catalogue_csv: Path | None =
             if not src.exists():
                 raise SystemExit(f"{src} not found: the dashboard data are older than this assistant. Rerun prepare_app_data.R.")
             shutil.copy(src, tmp / new)
+            drop_extremes(tmp / new)
         rounds = pd.read_csv(app_data / "rounds.csv").rename(columns={"round": "round_no"}).rename(columns={"label": "round"})
         rounds[ROUND_COLS].to_csv(tmp / "rounds.csv", index=False)
         catalogue_path = tmp / "indicator_catalog.csv"

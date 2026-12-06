@@ -30,6 +30,16 @@ def test_publish_refuses_joining_series(rows):
     assert not tools.PUBLISHED
 
 
+@pytest.mark.parametrize("x", ["round_id", "round"])
+@pytest.mark.parametrize("series", ["", "group"])
+def test_publish_refuses_joining_series_whatever_the_period_column(rows, x, series):
+    """The season rule follows the data, not a column name: round_id is as much a period as round."""
+    rid = rows(tools.get_indicator, indicator="fcs_pb", breakdown="region")[1].split()[1] if series else national(rows)
+    out = tools.publish_result.call({"result_id": rid, "chart": "line", "x": x, "y": "as_merged", "series": series})
+    assert "must not join" in out, out
+    assert not tools.PUBLISHED
+
+
 @pytest.mark.parametrize(("kw", "why"), [
     ({"chart": "pie"}, "Chart must be"),
     ({"chart": "bar", "x": "nope", "y": "as_merged"}, "No column"),
