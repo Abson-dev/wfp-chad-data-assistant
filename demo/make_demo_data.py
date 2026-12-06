@@ -153,6 +153,9 @@ def write_costs(app: Path, d: Path, rng, per_round: pd.Series, hh: pd.DataFrame)
             n = int(per_round[rid])
             rec = int(n * rng.uniform(0.01, 0.4))
             rows.append((rid, n, rec, uni(rng, 2e4, 4e5) if rec >= 30 else None, uni(rng, 1e6, 1e8), v, lab, 0 < rec < 30))
+    # One intervention reaches a single household in the 2019 Annual, as the dashboard can write it: the build must hide it.
+    rows = [(rid, n, 1, None, 250000, v, lab, True) if (v, rid) == ("cost_school_meals_xaf", "R02") else (rid, n, rec, m, tot, v, lab, sup)
+            for rid, n, rec, m, tot, v, lab, sup in rows]
     w(pd.DataFrame(rows, columns=["round_id", "asked", "recipients", "mean_if_recipient", "total_xaf", "variable", "label", "suppressed"]),
       "cost_household_items.csv")
 
@@ -161,6 +164,8 @@ def write_costs(app: Path, d: Path, rng, per_round: pd.Series, hh: pd.DataFrame)
               ("cost_asset_lump2020_xaf", "Partner lump sum (COVID-19), not allocated")]
     rows = [(rid, int(per_round[rid]), int(per_round[rid] * 0.5), 0 if v.endswith("lump2020_xaf") and rid not in ("R03", "R04") else uni(rng, 0, 8e4), v, a)
             for rid in rounds for v, a in assets]
+    # The 2020 lump sum reaches 3 households in the 2020 PDM: their mean must be hidden.
+    rows = [(rid, n, 3 if (v, rid) == ("cost_asset_lump2020_xaf", "R03") else k, m, v, a) for rid, n, k, m, v, a in rows]
     w(pd.DataFrame(rows, columns=["round_id", "households", "with_cost", "mean_xaf", "variable", "asset"]), "cost_household_assets.csv")
 
     rows = []
@@ -232,8 +237,10 @@ def write_app(app: Path) -> None:
         for rid in RIDS:
             n = int(per_round[rid])
             on = rid in asked
-            cw.append((var, rid, src if on else None, "numeric" if on else None, 100.0 if on else None, "1-9" if on and kind != "hidden" else None,
-                       lab if on else None, vl if on else None, fam, True))
+            # The dashboard writes the raw column's "min to max": two households' values, which the build must drop.
+            top = 7 + 13 * len(var) + int(rid[1:])
+            cw.append((var, rid, src if on else None, "numeric" if on else None, 100.0 if on else None,
+                       f"0 to {top}" if on and kind != "hidden" else None, lab if on else None, vl if on else None, fam, True))
             cov.append((var, rid, round(float(rng.uniform(95, 100)), 1) if on else 0.0))
             if not on or kind == "hidden":
                 continue
@@ -249,7 +256,7 @@ def write_app(app: Path) -> None:
                 mean = float(rng.uniform(4, 50))
                 nums.append((var, rid, n, round(mean, 2), round(mean * 0.5, 1), round(mean, 1), round(mean * 1.6, 1), 0, round(mean * 3, 1)))
     for rid in RIDS:
-        cw.append((INPUT_ONLY[0], rid, "jours_cereales", "numeric", 100.0, "0-7", INPUT_ONLY[2], None, INPUT_ONLY[1], False))
+        cw.append((INPUT_ONLY[0], rid, "jours_cereales", "numeric", 100.0, "0 to 7", INPUT_ONLY[2], None, INPUT_ONLY[1], False))
     w(pd.DataFrame(cw, columns=["variable", "round_id", "source", "type", "coverage", "range", "label", "value_labels", "family", "in_final"]),
       "crosswalk_long.csv")
     covdf = pd.DataFrame(cov, columns=["variable", "round_id", "pct"])
@@ -280,8 +287,9 @@ def write_app(app: Path) -> None:
                       "households": k if k >= 5 else None, "raw_code_total": k if k >= 5 else None, "merged_code_total": k if k >= 5 else None,
                       "pct_of_raw_code": 100.0 if k >= 5 else None, "same_code": True, "suppressed": k < 5})
     w(pd.DataFrame(codes), "original_vs_merged_categories.csv")
-    lost = [{"round_id": rid, "variable": var, "raw_code": 99.0, "raw_label": "Autre (illustration)", "households": 7,
-             "reason": "Illustration: rule hidden in the synthetic version."} for var, _, rid, _, _, _ in agree[:3]]
+    # The first is blank: fewer than 5 households.
+    lost = [{"round_id": rid, "variable": var, "raw_code": 99.0, "raw_label": "Autre (illustration)", "households": None if i == 0 else 7,
+             "reason": "Illustration: rule hidden in the synthetic version."} for i, (var, _, rid, _, _, _) in enumerate(agree[:3])]
     w(pd.DataFrame(lost, columns=["round_id", "variable", "raw_code", "raw_label", "reason", "households"]), "original_vs_merged_lost.csv")
     scores = []
     for rid in RIDS:

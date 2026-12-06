@@ -9,8 +9,9 @@ import score_rubric
 from scripted_model import ScriptedClient
 from webutil import scripted, signed_in, sse
 
+import ask
 from wfp_agent import grounding, tools
-from wfp_agent.agent import WfpAgent
+from wfp_agent.agent import Answer, WfpAgent
 
 SRC = ["result_id: R1\nround_id,as_merged,households\nR10,5.80,1747\nR01,21.16,3979",
        "The merged file has 17,255 households; 1.25 billion XAF."]
@@ -44,6 +45,112 @@ def test_names_small_counts_years_and_dates_are_not_checked(answer):
     assert grounding.check(answer, [])["checked"] == 0
 
 
+def check(answer, *sources):
+    return grounding.check(answer, list(sources))
+
+
+def csv_source(*values):
+    return "result_id: R1\nvalue\n" + "\n".join(str(v) for v in values)
+
+
+@pytest.mark.parametrize("answer, source, ok", [
+    # Letters after a number end it; M, bn and k scale it, with or without a space.
+    ("45.9pp", csv_source("45.90"), True),
+    ("45.9pp", csv_source("45.00"), False),
+    ("2.5M", csv_source(2500000), True),
+    ("2.5 M XAF", csv_source(2500000), True),
+    ("1.2bn", csv_source(1200000000), True),
+    ("1.2 bn", csv_source(1200000000), True),
+    ("3k", csv_source(3000), True),
+    ("3k", csv_source(3), False),
+])
+def test_a_decimal_ends_before_letters_and_scales(answer, source, ok):
+    assert check(answer, source)["ok"] is ok
+
+
+def test_a_group_of_thousands_starts_with_one_to_three_digits():
+    assert check("En 2022 312 décès", csv_source(312))["ok"]
+    assert not check("En 2022 312 décès", csv_source(2022312))["ok"]
+    for written in ("1 234", "1 234", "1,234"):
+        assert check(f"{written} ménages", csv_source(1234))["ok"], written
+    assert check("12 345 678 XAF", csv_source(12345678))["ok"]
+
+
+@pytest.mark.parametrize("answer, source, ok", [
+    ("12,000", csv_source(12000), True),  # thousands first
+    ("4.000", csv_source(4000), True),
+    ("12,000", csv_source("12.00"), False),  # the decimal reading needs a source with 3 decimals
+    ("4.000", csv_source("4.00"), False),
+    ("12,000", "The ratio is 12.000.", True),
+    ("4.000", "The ratio is 4.000.", True),
+])
+def test_an_ambiguous_number_is_read_as_thousands_first(answer, source, ok):
+    assert check(answer, source)["ok"] is ok
+
+
+def test_a_grouped_number_of_a_source_is_not_split():
+    g = check("17 and 255 households", "The merged file has 17,255 households.")
+    assert g["unverified"] == ["17", "255"]
+    # The cells of a table are still read one by one.
+    assert check("17 and 255 households", "result_id: R1\na,b\n17,255")["ok"]
+
+
+@pytest.mark.parametrize("answer, checked, skipped", [
+    ("3 régions sur 12", 0, 2),
+    ("5 ménages", 1, 0),
+    ("12 %", 1, 0),
+    ("7 deaths and 4 cas", 2, 0),
+    ("en 2015", 0, 1),
+    ("2015 cases", 1, 0),
+    ("2 010 ménages", 1, 0),
+    ("2,015 cases", 1, 0),
+    ("2010 households", 1, 0),
+    ("2010 %", 1, 0),
+])
+def test_small_numbers_and_years_are_checked_when_they_count_something(answer, checked, skipped):
+    g = check(answer)
+    assert (g["checked"], g["skipped"]) == (checked, skipped), g
+
+
+@pytest.mark.parametrize("answer, ok", [
+    ("a fall of -3.2 points", True),
+    ("a fall of −3.2 points", True),
+    ("a fall of 3.2 points", True),  # without a sign: by absolute value
+    ("+3.2 points", False),
+    ("from 2019-2023", True),
+])
+def test_a_written_negative_must_match_a_negative_source(answer, ok):
+    assert check(answer, csv_source("-3.20"))["ok"] is ok
+
+
+def test_a_negative_does_not_match_a_positive_source():
+    g = check("-3.2", csv_source("3.20"))
+    assert g["unverified"] == ["-3.2"]
+
+
+@pytest.mark.parametrize("answer, source, ok", [
+    ("45 %", "result_id: R1\nregion,households\nLac,45", False),  # a count is not a percentage
+    ("45 %", "result_id: R1\nregion,pct\nLac,45", True),  # a share column
+    ("45 %", csv_source("45.20"), True),  # a value written with decimals
+    ("65 %", csv_source("0.645"), True),  # a fraction
+    ("45 households", "result_id: R1\nregion,households\nLac,45", True),
+])
+def test_a_percentage_is_compared_with_values_that_can_be_percentages(answer, source, ok):
+    assert check(answer, source)["ok"] is ok
+
+
+def test_the_number_of_figures_not_checked_is_reported():
+    g = check("In 2023, 3 regions had 45.2 %.", csv_source("45.20"))
+    assert g == {"checked": 1, "skipped": 2, "unverified": [], "from_question": [], "ok": True}
+
+
+def test_the_command_line_says_how_many_figures_were_not_checked(capsys):
+    ask.show(Answer("x", grounding=check("In 2023, 3 regions had 45.2 %.", csv_source("45.20"))), sources=False)
+    assert "All 1 figures checked were found in the tool results. 2 not checked" in capsys.readouterr().out
+    ask.show(Answer("x", grounding=grounding.check("17,255 households", [], unchecked=["17,255"])), sources=False)
+    assert "Found only in the question, an earlier answer or the instructions" in capsys.readouterr().out
+
+
 def test_the_agent_reports_the_check_with_its_answer():
     value = tools.RESULTS[tools.get_indicator.call({"indicator": "fcs_pb", "rounds": "R10"}).split()[1]]["rows"]["as_merged"].iloc[0]
     tools.begin_question()
@@ -53,16 +160,25 @@ def test_the_agent_reports_the_check_with_its_answer():
     agent = WfpAgent(client=ScriptedClient([[("get_indicator", {"indicator": "fcs_pb", "rounds": "R10"})]],
                                            f"{written} % des ménages, contre 987,6 % ailleurs."))
     a = agent.ask("FCS ?")
-    assert a.grounding == {"checked": 2, "unverified": ["987,6"], "ok": False}
+    assert a.grounding == {"checked": 2, "skipped": 0, "unverified": ["987,6"], "from_question": [], "ok": False}
     assert a.tool_outputs and a.tool_outputs[0].startswith("result_id:")
     assert a.provenance["model"] and a.provenance["data"]["merged_file"]
 
 
-def test_a_follow_up_may_repeat_a_figure_of_the_earlier_answer():
-    agent = WfpAgent(client=ScriptedClient([[("list_rounds", {})]], "Il y a 3979 ménages en R01."))
+def test_a_figure_repeated_from_an_earlier_answer_is_reported_apart():
+    """Earlier turns are not sources: a follow-up that repeats a figure without calling the tool again is flagged."""
+    n = int(tools._table("rounds.csv").set_index("round_id").loc["R01", "final_rows"])
+    agent = WfpAgent(client=ScriptedClient([[("list_rounds", {})]], f"Il y a {n} ménages en R01."))
     first = agent.ask("Combien ?")
-    agent.client.script, agent.client.answer = [], "Oui, 3979 ménages."
-    assert agent.ask("Tu confirmes ?").grounding["ok"] and first.grounding["checked"] == 1
+    assert first.grounding["ok"] and first.grounding["checked"] == 1
+    agent.client.script, agent.client.answer = [], f"Oui, {n} ménages."
+    g = agent.ask("Tu confirmes ?").grounding
+    assert not g["ok"] and g["from_question"] == [str(n)] and g["unverified"] == []
+
+
+def test_the_instructions_and_the_question_are_not_sources():
+    g = grounding.check("17,255 households and 4321 cases.", ["result_id: R1\nx\n1"], unchecked=["How many of 4321 cases?", "17,255 households"])
+    assert g["from_question"] == ["17,255", "4321"] and not g["ok"]
 
 
 def test_the_web_answer_carries_the_check_and_the_trace(tmp_path):

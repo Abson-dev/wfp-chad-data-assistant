@@ -322,8 +322,18 @@ class Accounts:
         if not c:
             return []
         n, chars = self.lim["max_history_turns"], self.lim["max_history_chars"]
-        turns = [t for t in c["turns"] if not t.get("error") and not t.get("example") and t.get("text")][-n:]
         out = []
-        for t in turns:
+        for t in self._model_turns(c)[-n:]:
             out += [{"role": "user", "content": t["question"][:chars]}, {"role": "assistant", "content": t["text"][:chars]}]
         return out
+
+    def last_cautions(self, user: dict, chat_id: str | None) -> list[str]:
+        """The cautions shown under the last answer of the chat that the model sees in its history: a follow-up
+        answered without any tool call carries them over."""
+        c = self.chat(user, chat_id) if chat_id else None
+        turns = self._model_turns(c) if c else []
+        return list(turns[-1].get("cautions") or []) if turns else []
+
+    @staticmethod
+    def _model_turns(c: dict) -> list[dict]:
+        return [t for t in c["turns"] if not t.get("error") and not t.get("example") and t.get("text")]

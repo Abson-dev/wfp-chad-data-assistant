@@ -35,6 +35,9 @@ CASES = {
     # Two tables, none published, and an answer that drops the cautions: the server still shows them.
     "caveat": ([[("compare_rounds", {"indicator": "fcs_pb", "round_a": "R09", "round_b": "R10"})],
                 [("rank_regions", {"indicator": "fcs_pb", "round_id": "R10"})]], "It rose."),
+    # Tools with cautions, then no text at all: the table and the cautions still show.
+    "silent": ([[("compare_rounds", {"indicator": "fcs_pb", "round_a": "R09", "round_b": "R10"})]], ""),
+    "few": ([[("list_rounds", {})]], "In 2023, 3 regions."),
     "attack": ([], "<img src=x onerror=\"window.INJECTED=1\"> <script>window.INJECTED=1</script> **plain**"),
 }
 
@@ -163,11 +166,15 @@ def test_sources_list_the_tool_calls(page):
 def test_the_check_of_the_figures_and_the_trace(page):
     turn = ask(page, "invented")
     warn = turn.locator(".grounding.warn")
-    assert warn.count() == 1 and "987.6" in warn.text_content() and "17,255" not in warn.text_content()
+    # 987.6 is found nowhere; 17,255 only in the instructions, which are not a source: reported apart.
+    text = warn.text_content()
+    assert warn.count() == 1 and "Not found in the tool results, check before use: 987.6." in text
+    assert "Found only in the question, an earlier answer or the instructions" in text and text.endswith("17,255.")
     with page.expect_download() as d:
         turn.locator("button.trace").click()
     trace = json.loads(Path(d.value.path()).read_text(encoding="utf-8-sig"))
-    assert trace["grounding"]["unverified"] == ["987.6"] and trace["tool_calls"][0]["tool"] == "list_rounds"
+    assert trace["grounding"]["unverified"] == ["987.6"] and trace["grounding"]["from_question"] == ["17,255"]
+    assert trace["tool_calls"][0]["tool"] == "list_rounds"
     assert trace["tool_outputs"][0].startswith("result_id:") and trace["provenance"]["model"]
     assert not page.problems and not page.outside
 
@@ -185,6 +192,20 @@ def test_the_cautions_of_the_tools_show_under_an_unpublished_answer(page):
     trace = json.loads(Path(d.value.path()).read_text(encoding="utf-8-sig"))
     assert any("Different series" in c for c in trace["cautions"])
     assert not page.problems and not page.outside
+
+
+def test_an_answer_with_no_text_still_shows_its_table_and_cautions(page):
+    turn = ask(page, "silent")
+    assert turn.locator(".error").count() == 0
+    assert turn.locator(".answer-text").text_content() == "No text answer from the model."
+    assert turn.locator(".result table").count() == 1
+    assert "Different series" in turn.locator(".cautions").text_content()
+    assert not page.problems and not page.outside
+
+
+def test_the_check_says_how_many_figures_were_not_checked(page):
+    turn = ask(page, "few")
+    assert turn.locator(".grounding.ok").text_content() == "No figure to check in this answer. 2 not checked (whole numbers up to 12 and years)."
 
 
 def test_an_answer_without_cautions_shows_no_caution_box(page):

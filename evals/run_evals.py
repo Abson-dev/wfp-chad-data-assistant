@@ -55,7 +55,7 @@ def grade(text: str, value: float | None, must: str, must_call: str = "", called
     if must_call and not set(must_call.split("|")) & set(called):
         reasons.append(f"called none of [{must_call}]")
     if value is not None:
-        nums = [float(x.replace(",", ".")) for x in NUM.findall(grounding.THOUSANDS_SPACE.sub("", text))]
+        nums = [float(x.replace(",", ".")) for x in NUM.findall(grounding.join_thousands(text))]
         if not any(abs(n - value) <= 0.15 for n in nums):
             reasons.append(f"expected {value:.1f} not found")
     if isinstance(must, str) and must and not any(alt.lower() in text.lower() for alt in must.split("|")):

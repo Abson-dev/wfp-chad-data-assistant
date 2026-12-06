@@ -37,13 +37,28 @@ class Answer:
     refused: bool = False
     published: dict | None = None
     # Which figures of the answer were found in the tool results (grounding.check).
-    grounding: dict = field(default_factory=lambda: {"checked": 0, "unverified": [], "ok": True})
+    grounding: dict = field(default_factory=lambda: {"checked": 0, "skipped": 0, "unverified": [], "from_question": [], "ok": True})
     # What produced the answer: model, effort and the version of the data, for the downloadable trace.
     provenance: dict = field(default_factory=dict)
     tool_outputs: list[str] = field(default_factory=list)
     # The cautions of all of this question's tool results (tools.question_cautions), shown under the answer by the
-    # server whatever the model wrote and whether or not it published a table.
+    # server whatever the model wrote and whether or not it published a table. A question answered without any tool
+    # call carries over the cautions of the earlier answer, labelled as such (carried_cautions).
     cautions: list[str] = field(default_factory=list)
+
+
+# The label of a caution carried over from the earlier answer to a follow-up that called no tool.
+EARLIER = "From the earlier answer: "
+
+
+def carried_cautions(own: list[str], used_tools: bool, earlier: list[str]) -> list[str]:
+    """The cautions to show under an answer. A question that called tools shows only its own. One answered from the
+    conversation alone (no tool call) still rests on the earlier answer's tables: it shows that answer's cautions,
+    each labelled as coming from the earlier answer."""
+    if used_tools or not earlier:
+        return own
+    carried = [EARLIER + c.removeprefix(EARLIER) for c in earlier]
+    return list(dict.fromkeys(own + carried))
 
 
 class WfpAgent:
@@ -55,6 +70,8 @@ class WfpAgent:
         self.client = client or anthropic.Anthropic(timeout=tools.LIMITS["seconds_per_question"])
         self.max_iterations = max_iterations or tools.LIMITS["max_tool_rounds"]
         self.history: list[dict] = []
+        # The cautions of the last answer, carried over to a follow-up answered without any tool call.
+        self.earlier_cautions: list[str] = []
 
     def ask(self, question: str, on_event: Callable[[dict], None] | None = None) -> Answer:
         tools.begin_question(on_event)
@@ -84,7 +101,7 @@ class WfpAgent:
                 break
 
         if last is None:
-            return Answer("No response from the model.", cautions=tools.question_cautions())
+            return Answer("No response from the model.", cautions=self._cautions())
         if last.stop_reason == "refusal":
             text, refused = "The model declined this request.", True
         else:
@@ -95,11 +112,12 @@ class WfpAgent:
             elif timed_out or last.stop_reason == "tool_use":
                 # A question that uses up its time or its tool rounds says so rather than end on nothing.
                 text = (text + "\n\n[Stopped at the limit for one question: narrow it and ask again.]").strip()
-        # Every figure of the answer must come from this question's tool results, the earlier turns or the instructions.
+        # Every figure of the answer must come from this question's tool results. The question, the earlier turns and
+        # the instructions are not sources: a figure found only there is reported apart (grounding.check).
         earlier = [m["content"] for m in self.history if isinstance(m.get("content"), str)]
-        checked = {"checked": 0, "unverified": [], "ok": True}
+        checked = Answer("").grounding
         if text and not refused:
-            checked = grounding.check(text, list(tools.OUTPUTS) + [question, SYSTEM] + earlier)
+            checked = grounding.check(text, list(tools.OUTPUTS), unchecked=[question, *earlier, SYSTEM])
         # Keep only the question and the final answer in the history (append-only).
         self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": text or "(no text)"}]
         published = tools.PUBLISHED[0] if tools.PUBLISHED else results.default_publication(
@@ -107,10 +125,17 @@ class WfpAgent:
         if published:
             published = {**published, "dashboard": tools.dashboard_link(published["source"]["tool"])}
         return Answer(text, list(tools.TRACE), n_in, n_out, refused, published, checked, provenance(),
-                      list(tools.OUTPUTS), tools.question_cautions())
+                      list(tools.OUTPUTS), self._cautions())
+
+    def _cautions(self) -> list[str]:
+        """This question's cautions (or the earlier answer's, carried over), remembered for the next question."""
+        out = carried_cautions(tools.question_cautions(), bool(tools.TRACE), self.earlier_cautions)
+        self.earlier_cautions = out
+        return out
 
     def reset(self) -> None:
         self.history.clear()
+        self.earlier_cautions = []
 
 
 def provenance() -> dict:

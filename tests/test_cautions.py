@@ -7,7 +7,7 @@ from webutil import scripted, signed_in, sse
 
 import ask
 from wfp_agent import tools
-from wfp_agent.agent import Answer, WfpAgent
+from wfp_agent.agent import EARLIER, Answer, WfpAgent
 
 
 def has(cautions, *words):
@@ -79,7 +79,9 @@ def test_the_union_of_all_tool_results_without_duplicates():
     assert a.published["result_id"] == "R3"
     # The published table is the ranking; the cautions of the unpublished comparisons still reach the reader.
     assert has(a.cautions, "Different series") and has(a.cautions, "fewer than 30 households")
-    assert len(a.cautions) == len(set(a.cautions))
+    # The two comparisons add the same cautions twice to the raw collection; the reader sees each once.
+    assert len(tools.CAUTIONS) > len(set(tools.CAUTIONS))
+    assert sorted(a.cautions) == sorted(set(tools.CAUTIONS)) and len(a.cautions) == len(set(a.cautions))
 
 
 def test_cautions_are_shown_even_when_the_model_declines():
@@ -96,11 +98,24 @@ def test_cautions_are_shown_even_when_the_model_declines():
     assert a.refused and has(a.cautions, "Different series")
 
 
-def test_a_new_question_forgets_the_earlier_cautions():
+def test_a_new_question_that_calls_tools_shows_only_its_own_cautions():
     agent = WfpAgent(client=ScriptedClient([[("compare_rounds", {"indicator": "fcs_pb", "round_a": "R09", "round_b": "R10"})]]))
     assert has(agent.ask("one").cautions, "Different series")
     agent.client.script = [[("list_rounds", {})]]
     assert set(agent.ask("two").cautions) <= {tools.DEMO_CAUTION}
+
+
+def test_a_follow_up_without_any_tool_call_carries_over_the_earlier_cautions():
+    agent = WfpAgent(client=ScriptedClient([[("compare_rounds", {"indicator": "fcs_pb", "round_a": "R09", "round_b": "R10"})]]))
+    first = agent.ask("one").cautions
+    agent.client.script = []
+    carried = agent.ask("And what does that mean?").cautions
+    assert carried == [EARLIER + c for c in first] and has(carried, "From the earlier answer", "Different series")
+    # A second follow-up without tools keeps them, labelled once.
+    assert agent.ask("Again?").cautions == carried
+    # A question that calls tools again shows only its own.
+    agent.client.script = [[("list_rounds", {})]]
+    assert set(agent.ask("three").cautions) <= {tools.DEMO_CAUTION}
 
 
 # ---- The web app and the command line show them ------------------------------------------------------------
@@ -112,6 +127,14 @@ def test_the_web_answer_carries_and_keeps_the_cautions(tmp_path):
     assert last["type"] == "answer" and has(last["cautions"], "Different series")
     turn = c.get(f"/api/chats/{last['chat_id']}").json()["turns"][0]
     assert turn["cautions"] == last["cautions"]
+
+
+def test_a_web_follow_up_without_tools_carries_over_the_cautions(tmp_path):
+    scripts = iter([[[("compare_rounds", {"indicator": "fcs_pb", "round_a": "R09", "round_b": "R10"})]], []])
+    c = signed_in(tmp_path, lambda: WfpAgent(client=ScriptedClient(next(scripts), "It rose.")))
+    first = sse(c.post("/api/chat/stream", json={"question": "rise?"}))[-1]
+    second = sse(c.post("/api/chat/stream", json={"question": "why?", "chat_id": first["chat_id"]}))[-1]
+    assert second["tool_calls"] == [] and second["cautions"] == [EARLIER + k for k in first["cautions"]]
 
 
 def test_the_fixed_example_shows_its_cautions(tmp_path):
