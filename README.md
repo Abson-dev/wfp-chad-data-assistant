@@ -154,6 +154,8 @@ On a server that others reach, put HTTPS in front of it and set `WFP_AGENT_SECUR
 | `WFP_DASHBOARD_URL` | `https://abson-dev.shinyapps.io/wfp-chad-data-merging/` | The dashboard each result links back to (`#page=...`); empty for no link |
 | `WFP_DASHBOARD_APP` | `../WFP_Chad_Cost_Benefit_Analysis_data_merging/app` | The dashboard folder the build reads |
 | `WFP_AGENT_STATE` | `%LOCALAPPDATA%\wfp-chad-data-assistant` on Windows, `local/` elsewhere | Where the web app keeps the accounts, chats, feedback, daily counts and security log. Keep it out of synced folders |
+| `WFP_AGENT_DOCS` | none | The reference documents folder: `manifest.csv` and `files/` (the PDFs), read by `fetch_documents.py` and `build_document_index.py` |
+| `WFP_AGENT_DOCS_INDEX` | `document_index.sqlite` in `WFP_AGENT_STATE` | The search index of the reference documents (SQLite FTS5), built by `build_document_index.py` |
 | `WFP_AGENT_SYSTEM_CERTS` | `true` | Trust the system's certificates (needed behind networks that inspect HTTPS); `false` to use Python's own list only |
 
 The instructions and tool definitions are cached between questions. `ask.py` prints the tokens used; see the [current prices](https://www.anthropic.com/pricing).
@@ -227,6 +229,8 @@ Only the evals say how good the model's answers are, and only the expert grading
 
 ```
 ├── build_agent_data.py    dashboard aggregates -> data/ (refuses household-level columns)
+├── fetch_documents.py     reference PDFs -> WFP_AGENT_DOCS/files (follows robots.txt)
+├── build_document_index.py  reference PDFs -> their search index (SQLite FTS5, out of the repository)
 ├── ask.py                 command line: questions to the model
 ├── manage_users.py        the administrator's command line: accounts and the security log
 ├── wfp_cli.py             command line: the tools, no API key
@@ -235,12 +239,14 @@ Only the evals say how good the model's answers are, and only the expert grading
 ├── wfp_agent/
 │   ├── tools.py           the read-only tools
 │   ├── results.py         checks what is published
+│   ├── documents.py       the index of the reference documents and its search
 │   ├── grounding.py       checks every figure of an answer against the tool results
 │   ├── example.py         the fixed example, written from the tables with no model
 │   ├── system_prompt.md   the instructions: rounds, caveats, known defects, merging process, answer style
 │   ├── llm.py             the model provider: the Anthropic API, or a server of the OpenAI Chat Completions API
 │   └── agent.py           tool loop, history, token counts
 ├── web/                   FastAPI server and browser client (Vega served locally)
+├── references/            the manifest of the reference documents (metadata only) and the search synonyms
 ├── skill/                 the same tools as a skill for any assistant
 ├── demo/                  the invented dashboard behind the demo and the tests
 ├── tests/, evals/         offline tests; live evals

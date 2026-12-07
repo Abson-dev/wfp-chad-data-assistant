@@ -23,3 +23,10 @@ __pycache__/
 .ruff_cache/
 .venv/
 evals/reports/*-scripted-dry-run*
+
+# Reference documents: the PDFs, their text and the index stay on the computer (README, "Reference documents")
+*.pdf
+*.sqlite
+*.sqlite.building
+/demo_documents/
+download_by_hand.html

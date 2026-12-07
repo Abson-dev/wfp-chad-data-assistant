@@ -17,4 +17,4 @@ extend-exclude = ["web/static/vendor"]
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM"]
 # Scripts put the repository on sys.path before importing the package.
-per-file-ignores = { "ask.py" = ["E402"], "wfp_cli.py" = ["E402"], "build_agent_data.py" = ["E402"], "web/app.py" = ["E402"], "evals/*.py" = ["E402"] }
+per-file-ignores = { "ask.py" = ["E402"], "wfp_cli.py" = ["E402"], "build_agent_data.py" = ["E402"], "build_document_index.py" = ["E402"], "demo/make_demo_documents.py" = ["E402"], "web/app.py" = ["E402"], "evals/*.py" = ["E402"] }
