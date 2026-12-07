@@ -230,7 +230,8 @@ def test_the_report_counts_the_answers_with_a_mismatch():
                                     "unit_unchecked": 2, "corrected": True}),
             run_evals.check_counts(None), {**run_evals.check_counts(None), "passed": None}]
     fc = run_evals.figure_check(rows)
-    assert fc == {"answers": 2, "direction_mismatch": 1, "unit_mismatch": 1, "unit_not_checked": 2, "corrected": 1}
+    assert fc == {"answers": 2, "direction_mismatch": 1, "unit_mismatch": 1, "unit_not_checked": 2, "corrected": 1,
+                  "from_documents": 0}
     assert run_evals.scripted_answer({}, [cx.Expected("a", value=47.2), cx.Expected("b", value=46.6)], {}, -0.6).startswith(
         "It fell from 47.2 to 46.6.")
 
