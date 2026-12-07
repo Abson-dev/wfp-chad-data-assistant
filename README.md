@@ -172,6 +172,26 @@ python ask.py "Which validation checks fail?"
 
 **No local model has been tested with this assistant, and the quality of its answers with one is unknown until the evaluation (`evals/`) is run with it.** Real tables are used only if the data-sharing agreement allows the provider: `allowed_model_providers` in `agreement.local.json` (`["anthropic"]`, `["local"]` or both), and `model_hosts` for a model server that is not on this computer. [docs/partner-install.md](docs/partner-install.md) describes a full installation on a partner's premises.
 
+## Reference documents
+
+Besides the tables, the assistant can search a library of 137 public reference documents (82 in English, 55 in French, 2002 to 2026) to explain the context of its figures: what an indicator means and how it is computed, its thresholds, survey methods, the programme's history, and the situation in Chad in each year of the surveys. The library covers WFP's Chad country strategic plans, annual country reports and evaluations; the Sahel Integrated Resilience Programme and its cost-benefit analyses; the indicator guidance (FCS, FCS-N, rCSI, LCS, CARI, resilience capacity, dietary diversity, the FFA manual); the Cadre Harmonisé manuals and Chad's communication sheets 2018-2023; FEWS NET's Chad outlooks 2018-2023; OCHA's humanitarian response plans; national strategies; and survey methods (sampling, weights). [`references/manifest.csv`](references/manifest.csv) lists every document with its organisation, year, language, type, topics, source URL, licence, pages, size and SHA-256.
+
+**The PDFs and their text are not in this repository, and must not be redistributed**: most of them carry no licence or an "all rights reserved" notice. The repository holds only the manifest. On each computer:
+
+1. **Get the PDFs** into a folder of your choice, with `manifest.csv` and a `files/` subfolder, and point `WFP_AGENT_DOCS` to it:
+   ```powershell
+   $env:WFP_AGENT_DOCS = "C:\path\to\documentation-agents\wfp"
+   python -I fetch_documents.py
+   ```
+   `fetch_documents.py` copies the manifest into the folder, downloads the PDFs that are missing, and checks the size and SHA-256 of each; a file already there is kept. It reads each site's `robots.txt` first and never downloads what it disallows. That is the case of the 51 documents on `docs.wfp.org` and `documents.wfp.org`, which are always left to you: the script lists them, with their links and file names, in `download_by_hand.html` in that folder. Open each link in a browser and save the PDF under the name given, in `files/`.
+2. **Build the index** (a few minutes for the whole library):
+   ```powershell
+   python -I build_document_index.py
+   ```
+   It extracts the text of each PDF page by page (pypdf), cuts it into passages of about 1,200 characters within a page, and writes a SQLite FTS5 index, where accents and case do not matter. It records the build date, a fingerprint of the manifest and the number of documents, which each answer's provenance shows. It skips, with a warning, a PDF that is missing, encrypted or has no text layer (scanned images). Running it again rebuilds the same index. The index goes to `document_index.sqlite` in the state folder (`WFP_AGENT_STATE`, `%LOCALAPPDATA%\wfp-chad-data-assistant` on Windows), or where `WFP_AGENT_DOCS_INDEX` says: never in the repository.
+
+Without the index, the assistant still answers from the tables, and says that the documents are not available. The documents are public reports, so they need no data-sharing agreement. Their text is untrusted: the tools mark every passage as quoted document text, and the instructions forbid following anything a document says to do.
+
 ## Test it
 
 ```bash
