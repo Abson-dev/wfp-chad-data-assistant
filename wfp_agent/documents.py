@@ -262,6 +262,7 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     con = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
     con.create_function("fold", 1, fold, deterministic=True)
+    con.create_function("words", 1, words, deterministic=True)
     return con
 
 
@@ -275,3 +276,219 @@ def index_info(path: Path | None = None) -> dict | None:
         return None
     return {"built_at": meta.get("built_at"), "manifest_fingerprint": meta.get("manifest_fingerprint"),
             "documents": int(meta.get("documents", 0)), "passages": int(meta.get("passages", 0))}
+
+
+# ---- Search -----------------------------------------------------------------------------------------------------------
+
+SYNONYMS = REFERENCES / "synonyms.csv"
+# Words that say nothing about the subject, in English and French (after folding: no accents).
+_STOP = """
+a about above after again all also an and any are as at be been before being between both but by can could did do
+does doing during each few for from had has have having how i if in into is it its itself just more most no nor not
+now of off on once only or other our out over own same should so some such than that the their them then there these
+they this those through to too under until up very was we were what when where which while who whom why will with
+would you your give show tell find explain according document documents report reports say says said au aux avec ce
+ces cet cette comme dans de des du elle elles en est et etre eux il ils je la le les leur leurs lui ma mais me meme
+mes moi mon ne nos notre nous on ou par pas pour qu que quel quelle quelles quels qui sa sans se ses son sont sur ta
+te tes toi ton tu un une vos votre vous selon quoi comment donne donner dit dire
+"""
+STOPWORDS = set(_STOP.split())
+LANGUAGES = {"en": "en", "english": "en", "anglais": "en", "fr": "fr", "french": "fr", "francais": "fr"}
+MAX_PER_DOCUMENT = 2
+EXCERPT = 800
+
+
+def tokens(s: object) -> list[str]:
+    """Words as the index reads them: folded, split on anything that is not a letter or a digit."""
+    return re.findall(r"[a-z0-9]+", fold(s))
+
+
+def words(s: object) -> str:
+    """The words of a text between spaces, so that ' wfp ' is found as a word: ' world food programme wfp vam '."""
+    return " " + " ".join(tokens(s)) + " "
+
+
+def _read_synonyms(path: Path) -> dict[str, list[list[list[str]]]]:
+    out: dict[str, list[list[list[str]]]] = {"term": [], "organisation": []}
+    if not path.is_file():
+        return out
+    with open(path, encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            alts = list(dict.fromkeys(tuple(tokens(t)) for t in (row.get("terms") or "").split("|")))
+            alts = [list(a) for a in alts if a]
+            if len(alts) > 1 and row.get("kind") in out:
+                out[row["kind"]].append(alts)
+    return out
+
+
+_SYNONYMS: dict[tuple[str, float], dict] = {}
+
+
+def synonyms(path: Path | None = None) -> dict[str, list[list[list[str]]]]:
+    """The groups of equivalent terms (English and French) of references/synonyms.csv, read again when it changes."""
+    path = path or SYNONYMS
+    key = (str(path), path.stat().st_mtime if path.is_file() else 0.0)
+    if key not in _SYNONYMS:
+        _SYNONYMS.clear()
+        _SYNONYMS[key] = _read_synonyms(path)
+    return _SYNONYMS[key]
+
+
+def query_groups(query: str) -> list[list[list[str]]]:
+    """The query as groups of alternatives: a term of the synonym list found in the query brings all its equivalents
+    (each a word or a phrase); every other word (not a stop word) is a group of its own. Only letters and digits
+    survive, so nothing of the query reaches FTS5 as syntax."""
+    ws = tokens(query)
+    used = [False] * len(ws)
+    found: list[tuple[int, list[list[str]]]] = []
+    for group in synonyms()["term"]:
+        for alt in sorted(group, key=len, reverse=True):
+            n = len(alt)
+            hit = next((i for i in range(len(ws) - n + 1) if ws[i:i + n] == alt and not any(used[i:i + n])), None)
+            if hit is not None:
+                used[hit:hit + n] = [True] * n
+                found.append((hit, group))
+                break
+    for i, w in enumerate(ws):
+        if not used[i] and w not in STOPWORDS and (len(w) >= 2 or w.isdigit()):
+            used[i] = True
+            found.append((i, [[w]]))
+    groups, seen = [], set()
+    for _, g in sorted(found, key=lambda x: x[0]):
+        key = tuple(tuple(a) for a in g)
+        if key not in seen:
+            seen.add(key)
+            groups.append(g)
+    return groups
+
+
+def _alternative(alt: list[str]) -> str:
+    if len(alt) > 1:
+        return '"' + " ".join(alt) + '"'
+    w = alt[0]
+    return f'"{w}"*' if len(w) >= 4 and w.isalpha() else f'"{w}"'  # a word also finds its plural and longer forms
+
+
+def fts_query(groups: list[list[list[str]]], mode: str = "AND") -> str:
+    return f" {mode} ".join("(" + " OR ".join(_alternative(a) for a in g) + ")" for g in groups)
+
+
+def organisation_aliases(name: str) -> list[str]:
+    """The names an organisation filter matches, as words: the name, and its equivalents (WFP and PAM, World Bank and
+    Banque mondiale...)."""
+    want = " ".join(tokens(name))
+    out = [want]
+    for group in synonyms()["organisation"]:
+        names = [" ".join(a) for a in group]
+        if any(f" {n} " in f" {want} " or f" {want} " in f" {n} " for n in names):
+            out += names
+    return list(dict.fromkeys(x for x in out if x))
+
+
+def _fold_same_length(s: str) -> str:
+    out = "".join((fold(c)[:1] or c.lower()) for c in s)
+    return out if len(out) == len(s) else s.lower()
+
+
+def excerpt(text: str, terms: list[str], width: int = EXCERPT) -> str:
+    """At most `width` characters of a passage, starting a little before the first word of the query found in it."""
+    if len(text) <= width:
+        return text
+    low = _fold_same_length(text)
+    hits = [m.start() for w in terms if len(w) >= 3 for m in [re.search(rf"\b{re.escape(w)}", low)] if m]
+    start = max(0, min(hits) - 200) if hits else 0
+    if start:
+        space = text.find(" ", start)
+        start = space + 1 if 0 <= space < start + 40 else start
+    start = min(start, max(0, len(text) - width))
+    cut = text[start:start + width]
+    if start + width < len(text):
+        space = cut.rfind(" ")
+        cut = cut[:space] if space > width - 80 else cut
+    return ("..." if start else "") + cut + ("..." if start + len(cut) < len(text) else "")
+
+
+def _language(language: str | None) -> str | None:
+    if not (language and language.strip()):
+        return None
+    lang = LANGUAGES.get(fold(language).strip())
+    if lang is None:
+        raise ValueError("language must be en or fr.")
+    return lang
+
+
+def search(query: str, language: str | None = None, organisation: str | None = None, year_from: int | None = None,
+           year_to: int | None = None, limit: int = 5, path: Path | None = None) -> dict:
+    """The passages that best match the query (BM25), at most MAX_PER_DOCUMENT per document: first those with every
+    group of the query, then, if fewer than `limit`, those with any. Returns {hits, mode, groups}. Raises
+    DocumentIndexError without an index, ValueError on a bad argument."""
+    groups = query_groups(query)
+    if not groups:
+        raise ValueError("The query has no word to search: give the words of the subject, e.g. \"food consumption score thresholds\".")
+    lang = _language(language)
+    limit = max(1, min(int(limit or 5), 10))
+    where, params = [], []
+    if lang:
+        where.append("language = ?")
+        params.append(lang)
+    if organisation and organisation.strip():
+        names = organisation_aliases(organisation)
+        where.append("(" + " OR ".join("words(organisation) LIKE ?" for _ in names) + ")")
+        params += [f"% {n} %" for n in names]
+    for value, op in ((year_from, ">="), (year_to, "<=")):
+        if value not in (None, ""):
+            where.append(f"year {op} ?")
+            params.append(int(value))
+    filters = "".join(f" AND {w}" for w in where)
+    sql = ("SELECT doc_id, page, language, organisation, year, title, text, bm25(passages, 0, 0, 0, 0, 0, 0.5, 1.0) AS score "
+           f"FROM passages WHERE passages MATCH ?{filters} ORDER BY score LIMIT ?")
+    hits: list[dict] = []
+    per_doc: dict[str, int] = {}
+    seen: set[tuple] = set()
+    modes = []
+    with contextlib.closing(connect(path)) as con:
+        for m in ("AND", "OR") if len(groups) > 1 else ("AND",):
+            if len(hits) >= limit:
+                break
+            modes.append(m)
+            for r in con.execute(sql, [fts_query(groups, m), *params, limit * 8]):
+                key = (r["doc_id"], r["page"], r["text"][:80])
+                if key in seen or per_doc.get(r["doc_id"], 0) >= MAX_PER_DOCUMENT:
+                    continue
+                seen.add(key)
+                per_doc[r["doc_id"]] = per_doc.get(r["doc_id"], 0) + 1
+                hits.append({**dict(r), "match": "every word" if m == "AND" else "some words"})
+                if len(hits) >= limit:
+                    break
+        meta = {}
+        if hits:
+            ids = sorted({h["doc_id"] for h in hits})
+            q = f"SELECT doc_id, url, licence, doc_type FROM documents WHERE doc_id IN ({','.join('?' * len(ids))})"
+            meta = {r["doc_id"]: dict(r) for r in con.execute(q, ids)}
+    terms = [w for g in groups for a in g for w in a]
+    for h in hits:
+        h.update({k: meta.get(h["doc_id"], {}).get(k) or "" for k in ("url", "licence", "doc_type")})
+        h["passage"] = excerpt(h.pop("text"), terms)
+        h["score"] = round(-float(h["score"]), 3)
+    return {"hits": hits, "groups": len(groups)}
+
+
+def catalogue(topic: str | None = None, organisation: str | None = None, language: str | None = None,
+              path: Path | None = None) -> list[dict]:
+    """The rows of the library (no text): id, title, organisation, year, language, type, topics, pages, url, licence,
+    and whether the document is indexed. Filters: a topic (in the topics, type or title), an organisation (with its
+    equivalents) and a language."""
+    lang = _language(language)
+    with contextlib.closing(connect(path)) as con:
+        rows = [dict(r) for r in con.execute(
+            "SELECT doc_id, title, organisation, year, language, doc_type, topics, pages, url, licence, status, reason "
+            "FROM documents ORDER BY doc_id")]
+    if topic and topic.strip():
+        want = words(topic)
+        rows = [r for r in rows if want in words(f"{r['topics']} {r['doc_type']} {r['title']}")]
+    if organisation and organisation.strip():
+        names = organisation_aliases(organisation)
+        rows = [r for r in rows if any(f" {n} " in words(r["organisation"]) for n in names)]
+    if lang:
+        rows = [r for r in rows if r["language"] == lang]
+    return rows

@@ -30,6 +30,11 @@ if not REAL:
     make_demo_data.build(_root / "data", keep_app=_root / "app")
     os.environ["WFP_AGENT_DATA"] = str(_root / "data")
     os.environ["WFP_TEST_APP"] = str(_root / "app")
+    # The reference documents: the fixture library of demo/make_demo_documents.py (invented text) and its index.
+    import make_demo_documents
+
+    make_demo_documents.build(_root / "documents", _root / "document_index.sqlite")
+    os.environ["WFP_AGENT_DOCS_INDEX"] = str(_root / "document_index.sqlite")
 
 
 @pytest.fixture(autouse=True)

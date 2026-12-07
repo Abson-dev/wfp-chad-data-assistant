@@ -50,7 +50,8 @@ Everything built from the invented dashboard is labelled synthetic, in the tools
 flowchart LR
   A["Merged file<br/>(household records)"] -->|"prepare_app_data.R<br/>(dashboard, runs locally)"| B["Dashboard aggregates<br/>cells under 30 suppressed"]
   B -->|"build_agent_data.py"| C["data/<br/>aggregates and metadata"]
-  C --> D["18 read-only tools"]
+  C --> D["22 read-only tools"]
+  R["Reference documents<br/>(SQLite FTS5 index)"] --> D
   D <--> E["Claude"]
   D -->|"publish_result:<br/>checked by the server"| F["Chart, table, CSV,<br/>sources"]
   E --> F
@@ -110,7 +111,8 @@ In the web app, the welcome page and the side bar also give:
 | | `rank_regions`, `relate_indicators` | Regions against all surveyed households; two indicators across regions, with correlations |
 | **The programme** | `get_assistance`, `get_costs` | The WFP interventions households report; WFP's reconciled resilience costs (XAF) by period, activity, area and partner |
 | **Costs per household** | `get_household_costs` | The 44 cost variables of the merged file as aggregates: by round (and the source of the community cost), by intervention, by asset type, by region; the ledger of the community template; the template against WFP's revised workbook; unit costs, exchange rates and the dictionary of the cost variables |
-| **WFP's documents** | `search_documents`, `read_document` | 57 published WFP documents on resilience (WFP's theory of change for resilience building, the Chad resilience evaluation 2018-2022, the Chad country plans, their evaluation and the annual country reports, the Sahel programme's cost-benefit analyses and averted-needs estimate, WFP's resilience policy): the best-matching pages with an excerpt, then the text of the pages, cited by title and page |
+| **WFP's documents** | `search_wfp_documents`, `read_wfp_document` | 57 published WFP documents on resilience (WFP's theory of change for resilience building, the Chad resilience evaluation 2018-2022, the Chad country plans, their evaluation and the annual country reports, the Sahel programme's cost-benefit analyses and averted-needs estimate, WFP's resilience policy): the best-matching pages with an excerpt, then the text of the pages, cited by title and page |
+| **Reference documents** | `search_documents`, `list_documents` | A library of 137 public reports (indicator guidance, the Cadre Harmonisé, FEWS NET outlooks, WFP Chad plans, reports and evaluations, survey methods...): the best passages with their organisation, year, page, link and licence, searched in English or French ([Reference documents](#reference-documents)) |
 | **Child and women's diet** | `get_diet` | MDD, MMF and MAD of children 6-23 months and MDD-W of women 15-49 by round, from the person-level files linked to households, and the quality of the link |
 | **The reader** | `publish_result` | The checked table and chart under the answer |
 

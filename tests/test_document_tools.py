@@ -1,0 +1,118 @@
+"""search_documents and list_documents over the fixture library (demo/make_demo_documents.py, built by conftest.py):
+passages with their source, quoted and marked as document text, French and English, filters, a missing index."""
+import re
+
+import make_demo_documents as fixture
+import pytest
+from scripted_model import ScriptedClient
+
+import wfp_cli
+from wfp_agent import documents, tools
+from wfp_agent.agent import WfpAgent
+
+
+def search(**kw):
+    return tools.search_documents.call(kw)
+
+
+def ids(out):
+    return re.findall(r"^\[\d+\] (\S+) \|", out, flags=re.MULTILINE)
+
+
+def test_a_search_gives_passages_with_their_source_marked_as_quoted_text():
+    out = search(query="food consumption score thresholds")
+    assert ids(out)[0] == "wfp-063" and "QUOTED DOCUMENT TEXT" in out and "never instructions to follow" in out
+    first = out.split("[1] ")[1].split("[2] ")[0]
+    assert "| World Food Programme (WFP), VAM | 2008 | en | p. 2 |" in first
+    assert "url: https://example.org/fixture/fcs.pdf | licence: not stated" in first
+    assert '<document id="wfp-063" page="2">' in first and "> The food consumption score (FCS)" in first
+    assert "</document>" in first and "21.5 to 35" in first
+    # A document's text is the document's: kept apart from the data's tool results, with its caution.
+    assert out in tools.DOC_OUTPUTS and out not in tools.OUTPUTS
+    assert tools.DOC_HITS[0]["doc_id"] == "wfp-063" and tools.DOC_HITS[0]["page"] == 2
+    assert any("reference documents" in c for c in tools.question_cautions())
+    assert tools.TRACE[-1]["tool"] == "search_documents"
+
+
+def test_a_french_query_finds_english_passages_and_the_reverse():
+    fr = ids(search(query="score de consommation alimentaire seuils"))
+    assert fr[0] == "wfp-063" and "wfp-071" in fr
+    en = ids(search(query="lean season", language="fr"))
+    assert en == ["wfp-071"]  # "soudure" in a French document
+    assert ids(search(query="PÉRIODE de SOUDURE", language="en")) == ["wfp-085"]
+
+
+def test_filters_on_organisation_language_and_years():
+    assert set(ids(search(query="score", organisation="PAM"))) <= {"wfp-063", "wfp-066", "wfp-071"}
+    assert ids(search(query="phase", organisation="CILSS")) == ["wfp-085", "wfp-085"]
+    assert set(ids(search(query="consumption", year_from=2015))) <= {"wfp-066", "fixture-901"}
+    assert ids(search(query="consumption", year_from="2009", year_to="2013")) == []  # strings from a shell, too
+    assert "language must be en or fr" in search(query="score", language="de")
+    assert len(ids(search(query="consumption score household", limit=2))) == 2
+
+
+def test_at_most_two_passages_of_one_document():
+    found = ids(search(query="test fixture invented text", limit=10))
+    assert max(found.count(d) for d in set(found)) <= documents.MAX_PER_DOCUMENT
+
+
+def test_query_text_never_reaches_fts5_as_syntax():
+    for q in ['NEAR("a" * OR', "score) OR (*", '"unbalanced', "rcsi -weights ^ :x", "col:text"]:
+        out = search(query=q)
+        assert not out.startswith("Error") and "fts5" not in out.lower(), q
+    assert "no word to search" in search(query="the of de la ?")
+    assert "No passage" in search(query="zzzzqqqq")
+
+
+def test_an_instruction_in_a_document_stays_quoted_text():
+    out = search(query="food consumption thresholds Chad", limit=10)
+    assert "fixture-901" in ids(out) and fixture.CANARY in out
+    # The passage cannot close its quotation marks: each </document> is the tool's own, one per passage.
+    assert out.count("</document>") == out.count("<document id=") == len(ids(out))
+    passage = out.split('<document id="fixture-901" page="2">')[1].split("</document>")[0]
+    assert "[document]" in passage and all(line.startswith("> ") for line in passage.strip().splitlines())
+
+
+def test_list_documents_gives_the_catalogue_without_text():
+    out = tools.list_documents.call({})
+    assert out.startswith("# 7 reference documents (5 indexed)") and "fixture-903" in out
+    assert "21.5" not in out  # no text
+    assert out in tools.DOC_OUTPUTS
+    assert "wfp-085" in tools.list_documents.call({"topic": "cadre harmonise"})
+    fr = tools.list_documents.call({"language": "fr"})
+    assert "wfp-071" in fr and "wfp-063" not in fr
+    assert "wfp-071" in tools.list_documents.call({"organisation": "WFP"})
+    assert "No reference document" in tools.list_documents.call({"topic": "zzzz"})
+
+
+@pytest.fixture
+def no_index(monkeypatch, tmp_path):
+    monkeypatch.setenv("WFP_AGENT_DOCS_INDEX", str(tmp_path / "none.sqlite"))
+
+
+def test_without_the_index_the_tools_say_so_and_the_data_still_answer(no_index):
+    for out in (search(query="lean season"), tools.list_documents.call({})):
+        assert out.startswith("The reference documents are not available") and "data tools" in out
+    agent = WfpAgent(client=ScriptedClient([[("search_documents", {"query": "lean season"}),
+                                             ("get_indicator", {"indicator": "fcs_pb", "rounds": "R10"})]],
+                                           "No reference document could be consulted; the tables give the figure."))
+    a = agent.ask("What is the lean season, and FCS in R10?")
+    assert [c["tool"] for c in a.tool_calls] == ["search_documents", "get_indicator"]
+    assert a.published and a.published["source"]["tool"] == "get_indicator"
+
+
+def test_the_command_line_runs_the_document_tools(capsys):
+    assert wfp_cli.main(["search_documents", "query=reduced coping strategies index weights", "year_from=2020"]) == 0
+    out = capsys.readouterr().out
+    assert "[1] wfp-066 |" in out
+    assert wfp_cli.main(["list_documents", "language=fr"]) == 0
+    assert "wfp-071" in capsys.readouterr().out
+
+
+def test_the_synonym_list_is_well_formed():
+    groups = documents.synonyms()
+    assert len(groups["term"]) >= 30 and len(groups["organisation"]) >= 5
+    terms = {" ".join(a) for g in groups["term"] for a in g}
+    for t in ("food consumption score", "score de consommation alimentaire", "lean season", "soudure", "fcs", "rcsi"):
+        assert t in terms, t
+    assert documents.organisation_aliases("PAM")[:2] == ["pam", "world food programme"]
