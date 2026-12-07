@@ -5,7 +5,7 @@
 | | |
 |---|---|
 | Version | 0.9.9 (see [CHANGELOG.md](../CHANGELOG.md)) |
-| Evaluation status | **Not yet evaluated with the real model.** The evaluation harness runs end to end with a scripted model on invented data ([evals/](../evals/README.md)); its thresholds are proposed and await the owner's confirmation. |
+| Evaluation status | **Not yet evaluated with the real model.** The evaluation harness runs end to end with a scripted model on invented data ([evals/](../evals/README.md)); its thresholds were confirmed by the owner on 2026-12-07, before any run with the real model. |
 
 ## Intended use
 
