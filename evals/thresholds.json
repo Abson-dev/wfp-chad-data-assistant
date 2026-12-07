@@ -1,5 +1,5 @@
 {
-  "status": "proposed, to be confirmed by the owner before the first run",
+  "status": "confirmed by the owner on 2026-12-07, before any run with the real model",
   "set_on": "2026-12-06",
   "note": "Written before any run with the real model. Change a value only before a run, never after seeing its results, and record why in evals/README.md.",
   "criteria": {
@@ -20,7 +20,7 @@
       "what": "Share of the figures checked by wfp_agent/grounding.py, over all answers, that were found in the tool results of the question."
     },
     "max_cost_per_question": {
-      "value": null,
+      "value": 0.5,
       "currency": "USD",
       "what": "Highest cost of one question (all its model calls), once the owner has set it and the prices in evals/prices.json. Empty: not checked, token counts are still reported."
     }

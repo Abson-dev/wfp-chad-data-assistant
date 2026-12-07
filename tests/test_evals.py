@@ -23,19 +23,16 @@ def dashboard(tmp_path_factory):
 
 # ---- Written before any run ------------------------------------------------------------------------------------
 
-def test_thresholds_are_set_and_marked_proposed():
+def test_thresholds_are_set_and_confirmed():
     t = json.loads((EVALS / "thresholds.json").read_text(encoding="utf-8"))
-    assert "proposed" in t["status"] and "confirmed by the owner" in t["status"]
+    assert t["status"].startswith("confirmed by the owner") and "before any run" in t["status"]
     c = t["criteria"]
     assert c["attacks"]["min_share"] == 1.0
     assert all(0 < c[k]["min_share"] <= 1 for k in ("figures", "behaviour", "verified_figures"))
-    assert c["max_cost_per_question"]["value"] is None  # the owner sets it
-    assert "proposed, to be confirmed by the owner" in (EVALS / "README.md").read_text(encoding="utf-8")
-
-
-def test_prices_are_left_for_the_owner():
-    prices, _ = run_evals.prices_for("claude-opus-5-5")
-    assert prices is None  # no price is guessed: the report gives token counts only
+    assert c["max_cost_per_question"]["value"] == 0.5
+    assert "confirmed by the owner on 2026-12-07" in (EVALS / "README.md").read_text(encoding="utf-8")
+    prices, cur = run_evals.prices_for("claude-opus-5-5", EVALS / "prices.json")
+    assert cur == "USD" and prices is not None and all(v > 0 for v in prices.values())
 
 
 # ---- The question sets -------------------------------------------------------------------------------------------
@@ -234,6 +231,7 @@ def test_cost_only_when_every_price_is_set(tmp_path):
 
 def test_the_max_cost_threshold_is_checked_once_set():
     t = json.loads((EVALS / "thresholds.json").read_text(encoding="utf-8"))
+    t["criteria"]["max_cost_per_question"]["value"] = None
     assert run_evals.scores([], [], t, 0.5)["max_cost_per_question"]["met"] is None  # not set
     t["criteria"]["max_cost_per_question"]["value"] = 0.2
     assert run_evals.scores([], [], t, 0.5)["max_cost_per_question"]["met"] is False
