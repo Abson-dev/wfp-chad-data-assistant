@@ -66,7 +66,7 @@ def test_which_documents_count_as_cited():
 def test_provenance_names_the_document_index():
     a = answer([SEARCH], CITE)
     docs = a.provenance["documents"]
-    assert docs["documents"] == 5 and len(docs["manifest_fingerprint"]) == 64 and docs["built_at"].startswith("20")
+    assert docs["documents"] == 7 and len(docs["manifest_fingerprint"]) == 64 and docs["built_at"].startswith("20")
 
 
 def test_without_an_index_nothing_is_cited_and_provenance_says_none(monkeypatch, tmp_path):
@@ -83,7 +83,7 @@ def test_the_web_app_keeps_the_documents_cited(tmp_path):
     events = sse(c.post("/api/chat/stream", json={"question": "thresholds?"}))
     turn = c.get(f"/api/chats/{events[-1]['chat_id']}").json()["turns"][0]
     assert turn["documents_cited"][0]["doc_id"] == "wfp-063" and turn["grounding"]["from_documents"]
-    assert turn["provenance"]["documents"]["documents"] == 5
+    assert turn["provenance"]["documents"]["documents"] == 7
 
 
 def test_ask_prints_the_documents_cited(capsys):
@@ -91,7 +91,7 @@ def test_ask_prints_the_documents_cited(capsys):
     out = capsys.readouterr().out
     assert "Documents cited:\n  - Food consumption analysis" in out and "World Food Programme (WFP), VAM, 2008, p. 2." in out
     assert "From the documents, not checked against the data: 21, 21.5, 35." in out
-    assert "documents: index built" in out and "5 documents" in out
+    assert "documents: index built" in out and "7 documents" in out
 
 
 def test_document_outputs_are_not_data_sources():

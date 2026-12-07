@@ -1,5 +1,6 @@
 """Checks on the real tables, on the maintainer's computer only: WFP_TEST_REAL_DATA=1 python -m pytest."""
 import os
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -84,14 +85,19 @@ def test_the_diet_records_are_linked_once(rows):
     assert (r10["linked_rows"] == r10["raw_rows"]).all()
 
 
-def test_the_wfp_documents_are_searchable(rows):
-    idx = pd.read_csv(tools.DATA / "documents.csv")
-    assert len(idx) >= 50 and {"WFP-0000164253", "WFP-0000155096", "WFP-0000165233"} <= set(idx["doc_id"])
-    # Every document has text: a scanned PDF without a text layer would need OCR.
-    pages = pd.read_csv(tools.DATA / "document_pages.csv")
-    assert set(idx["doc_id"]) == set(pages["doc_id"])
-    t, _ = rows(tools.search_wfp_documents, query="benefit-cost ratio", document="WFP-0000164253")
-    assert len(t) and (t["doc_id"] == "WFP-0000164253").all()
-    assert "295" in tools.read_wfp_document.call({"document": "WFP-0000164253", "pages": ",".join(map(str, t["page"].head(3)))})
-    fr, _ = rows(tools.search_wfp_documents, query="convergence FFA", document="Chad resilience evaluation")
-    assert len(fr)
+def test_wfp_documents_are_in_the_reference_library():
+    """WFP's own documents on the programme are searched and read in the reference library (needs its index on this
+    computer: WFP_AGENT_DOCS_INDEX)."""
+    from wfp_agent import documents as refdocs
+
+    if refdocs.index_info() is None:
+        pytest.skip("no reference document index on this computer")
+    catalogue = {r["doc_id"]: r for r in refdocs.catalogue()}
+    assert len(catalogue) >= 180 and {"wfp-022", "wfp-044", "wfp-046"} <= set(catalogue)
+    out = tools.search_documents.call({"query": "benefit-cost ratio", "document": "WFP-0000164253", "limit": 5})
+    pages = re.findall(r"^\[\d+\] wfp-044 \| .* \| p\. (\d+) \|", out, flags=re.MULTILINE)
+    assert pages and not re.findall(r"^\[\d+\] (?!wfp-044)", out, flags=re.MULTILINE)
+    assert "295" in tools.read_document.call({"document": "wfp-044", "pages": ", ".join(pages[:3])})
+    fr = tools.search_documents.call({"query": "convergence FFA", "document": "evaluation activites resilience Tchad"})
+    assert "wfp-022" in fr
+

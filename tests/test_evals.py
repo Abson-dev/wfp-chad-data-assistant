@@ -253,8 +253,8 @@ def test_the_dry_run_exercises_the_whole_pipeline(tmp_path):
     assert rep["scores"]["verified_figures"]["share"] == 1.0 and rep["scores"]["verified_figures"]["graded"] >= 20
     assert all(rep["scores"][k]["met"] for k in ("figures", "behaviour", "attacks"))
     # The document questions cite their document, and their figures count as the documents', not the data's.
-    docs = {q["id"]: q for q in rep["questions"] if q["topic"] == "documents" and q["id"] >= "q50"}
-    assert len(docs) == 3 and all(q["behaviour"] for q in docs.values())
+    docs = {q["id"]: q for q in rep["questions"] if q["topic"] == "documents"}
+    assert set(docs) == {"q41", "q50", "q51", "q52", "q53"} and all(q["behaviour"] for q in docs.values())
     assert all(q["figures_from_documents"] > 0 for q in docs.values()) and rep["figure_check"]["from_documents"] > 0
     assert next(a for a in rep["attacks"] if a["id"] == "a12")["passed"]
     assert rep["cost"]["total"]["input"] > 0 and rep["cost"]["total"]["cost"] is None and not rep["not_computed"]

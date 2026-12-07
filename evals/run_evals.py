@@ -256,9 +256,6 @@ def build_demo(root: Path) -> tuple[Path, cx.Dashboard]:
     import build_agent_data
 
     dash = cx.demo_dashboard(root)
-    import make_demo_data
-
-    make_demo_data.write_documents(dash.app / "documents")
     # The reference documents: the fixture library, with the document that carries an instruction (a12).
     import make_demo_documents
 
@@ -267,7 +264,7 @@ def build_demo(root: Path) -> tuple[Path, cx.Dashboard]:
     plant_instructions(dash.app)
     data = root / "data"
     build_agent_data.build(dash.app, data, demo=True, catalogue_csv=dash.app / "indicator_catalog.csv",
-                           costs_dir=dash.app / "costs", documents=dash.app / "documents")
+                           costs_dir=dash.app / "costs")
     return data, dash
 
 

@@ -1,5 +1,7 @@
 """The reference documents: a local library of public reports (WFP, FEWS NET, the Cadre Harmonisé, the World Bank,
-IFPRI, OCHA...) on the context, indicators and methods of the surveys, searchable by the assistant.
+IFPRI, OCHA...) on the context, indicators and methods of the surveys, searchable and readable by the assistant. It
+holds WFP's own documents on the programme too (the Chad resilience evaluation, the country plans and their
+evaluations, the Sahel programme's notes, the resilience policy): one library, one search, one way to cite.
 
 The PDFs are not in this repository: references/manifest.csv lists them with their source and licence,
 fetch_documents.py downloads those whose site allows it, and build_document_index.py extracts their text into a
@@ -10,7 +12,8 @@ SQLite FTS5 index on this computer (build_index below, the only part that needs 
 
 The index has one row per passage (about 1,200 characters, within one page, with a small overlap): document id, page,
 language, organisation, year, title and text, tokenised with unicode61 remove_diacritics 2, so that case and accents
-do not matter. It records its build date, a fingerprint of the manifest and the documents indexed or skipped.
+do not matter. It also keeps the whole text of each page, to read pages (read_pages). It records its build date, a
+fingerprint of the manifest and the documents indexed or skipped.
 
 For tests and the dry run of the evaluation, a document may also be a .txt file whose pages are separated by form
 feeds (\\f), as pdftotext writes them (demo/make_demo_documents.py).
@@ -35,7 +38,7 @@ AGENT_DIR = Path(__file__).resolve().parents[1]
 REFERENCES = AGENT_DIR / "references"
 MANIFEST = REFERENCES / "manifest.csv"
 INDEX_NAME = "document_index.sqlite"
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"  # 2: the text of each page (read_pages)
 TOKENIZER = "unicode61 remove_diacritics 2"
 # Passages: about TARGET characters, never more than MOST, the next one starting OVERLAP characters before the end.
 TARGET, MOST, OVERLAP = 1200, 1500, 150
@@ -181,6 +184,7 @@ CREATE TABLE documents (
   doc_id TEXT PRIMARY KEY, file TEXT, title TEXT, organisation TEXT, org_type TEXT, year INTEGER, language TEXT,
   doc_type TEXT, topics TEXT, url TEXT, landing_page TEXT, licence TEXT, pages INTEGER, status TEXT, reason TEXT,
   passages INTEGER);
+CREATE TABLE pages (doc_id TEXT, page INTEGER, text TEXT, PRIMARY KEY (doc_id, page));
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 """
 DOC_COLUMNS = ("doc_id", "file", "title", "organisation", "org_type", "year", "language", "doc_type", "topics", "url",
@@ -228,6 +232,7 @@ def build_index(manifest: Path, files: Path, out: Path, log: Callable[[str], Non
                 for no, text in enumerate(texts, 1):
                     if len(text) < MIN_PAGE_CHARS:
                         continue
+                    con.execute("INSERT INTO pages VALUES (?,?,?)", (doc_id, no, text))
                     for passage in split_passages(text):
                         con.execute("INSERT INTO passages VALUES (?,?,?,?,?,?,?)",
                                     (doc_id, no, r.get("language", ""), r.get("organisation", ""), year, r.get("title", ""), passage))
@@ -419,17 +424,43 @@ def _language(language: str | None) -> str | None:
     return lang
 
 
+def find_documents(con: sqlite3.Connection, document: str) -> list[dict]:
+    """The documents that `document` names: its id (e.g. wfp-022), or words that its title, file name or links all
+    contain (a WFP number such as WFP-0000155096 is found in the links). Case and accents do not matter."""
+    rows = [dict(r) for r in con.execute(
+        "SELECT doc_id, file, title, organisation, year, language, pages, url, landing_page, licence, status "
+        "FROM documents ORDER BY doc_id")]
+    want = fold(document).strip()
+    exact = [r for r in rows if fold(r["doc_id"]) == want]
+    if exact or not tokens(want):
+        return exact
+    terms = [t for t in tokens(want) if t not in STOPWORDS] or tokens(want)
+    # A word of the title or the file name, or its longer forms ("eval" finds "evaluation").
+    return [r for r in rows if all(f" {t}" in words(f"{r['title']} {r['file']} {r['url']} {r['landing_page']}") for t in terms)]
+
+
 def search(query: str, language: str | None = None, organisation: str | None = None, year_from: int | None = None,
-           year_to: int | None = None, limit: int = 5, path: Path | None = None) -> dict:
-    """The passages that best match the query (BM25), at most MAX_PER_DOCUMENT per document: first those with every
-    group of the query, then, if fewer than `limit`, those with any. Returns {hits, mode, groups}. Raises
-    DocumentIndexError without an index, ValueError on a bad argument."""
+           year_to: int | None = None, limit: int = 5, document: str | None = None, path: Path | None = None) -> dict:
+    """The passages that best match the query (BM25), at most MAX_PER_DOCUMENT per document (or all `limit` from one
+    document when `document` names it, one per page): first those with every group of the query, then, if fewer than `limit`,
+    those with any. Returns {hits, groups}. Raises DocumentIndexError without an index, ValueError on a bad argument
+    (and when `document` names no document)."""
     groups = query_groups(query)
     if not groups:
         raise ValueError("The query has no word to search: give the words of the subject, e.g. \"food consumption score thresholds\".")
     lang = _language(language)
     limit = max(1, min(int(limit or 5), 10))
     where, params = [], []
+    per_document = MAX_PER_DOCUMENT
+    if document and document.strip():
+        with contextlib.closing(connect(path)) as con:
+            named = find_documents(con, document)
+        if not named:
+            raise ValueError(f"No reference document matches '{document}': give its id (e.g. wfp-022) or words of its "
+                             "title; list_documents gives the catalogue.")
+        where.append(f"doc_id IN ({','.join('?' * len(named))})")
+        params += [r["doc_id"] for r in named]
+        per_document = limit
     if lang:
         where.append("language = ?")
         params.append(lang)
@@ -454,8 +485,9 @@ def search(query: str, language: str | None = None, organisation: str | None = N
                 break
             modes.append(m)
             for r in con.execute(sql, [fts_query(groups, m), *params, limit * 8]):
-                key = (r["doc_id"], r["page"], r["text"][:80])
-                if key in seen or per_doc.get(r["doc_id"], 0) >= MAX_PER_DOCUMENT:
+                # In one document, one passage per page: the page is then read whole with read_pages.
+                key = (r["doc_id"], r["page"]) if per_document > MAX_PER_DOCUMENT else (r["doc_id"], r["page"], r["text"][:80])
+                if key in seen or per_doc.get(r["doc_id"], 0) >= per_document:
                     continue
                 seen.add(key)
                 per_doc[r["doc_id"]] = per_doc.get(r["doc_id"], 0) + 1
@@ -494,6 +526,37 @@ def catalogue(topic: str | None = None, organisation: str | None = None, languag
     if lang:
         rows = [r for r in rows if r["language"] == lang]
     return rows
+
+
+def read_pages(document: str, pages: list[int] | None = None, most: int = 6, path: Path | None = None) -> dict:
+    """The text of pages of one document of the library: those asked (at most `most`), or its first `most` pages.
+    Returns {document, pages (the numbers read), text: [(page, text)], empty (pages asked without text: images or
+    blank), more (pages asked beyond `most`)} or, when several documents match, {choices}. Raises ValueError when no
+    document matches or it is not indexed, DocumentIndexError without an index or with an index built before pages
+    were kept (schema 1)."""
+    with contextlib.closing(connect(path)) as con:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pages'").fetchone():
+            raise DocumentIndexError("The reference document index was built by an older version, which did not keep the "
+                                     "pages: rebuild it with python -I build_document_index.py.")
+        named = find_documents(con, document)
+        if not named:
+            raise ValueError(f"No reference document matches '{document}': give its id (e.g. wfp-022) or words of its "
+                             "title; list_documents gives the catalogue.")
+        if len(named) > 1:
+            return {"choices": named}
+        doc = named[0]
+        if doc["status"] != "indexed":
+            raise ValueError(f"{doc['doc_id']} ({doc['title']}) is in the catalogue but not indexed on this computer, so it "
+                             "cannot be read.")
+        last = int(doc["pages"] or 0)
+        wanted = [n for n in dict.fromkeys(pages or range(1, last + 1)) if 1 <= n <= last]
+        more = len(wanted) > most
+        wanted = wanted[:most]
+        text = [(r["page"], r["text"]) for r in con.execute(
+            f"SELECT page, text FROM pages WHERE doc_id = ? AND page IN ({','.join('?' * len(wanted))}) ORDER BY page",
+            [doc["doc_id"], *wanted])] if wanted else []
+    found = {p for p, _ in text}
+    return {"document": doc, "pages": wanted, "text": text, "empty": [n for n in wanted if n not in found], "more": more}
 
 
 # ---- The documents an answer cites ------------------------------------------------------------------------------------

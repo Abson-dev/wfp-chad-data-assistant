@@ -87,6 +87,7 @@ def test_robots_forbidden_by_status_and_odd_addresses():
     assert robots.allows("https://locked.org/a.pdf")[0] is False
     assert robots.allows("ftp://x.org/a.pdf")[0] is False
     assert robots.allows("https://DOCUMENTS.wfp.org/a.pdf")[0] is False
+    assert robots.allows("") == (False, "no public link recorded: save it by hand")
 
 
 def test_a_manifest_file_name_cannot_leave_the_files_folder(tmp_path):
@@ -100,4 +101,4 @@ def test_the_real_manifest_leaves_every_wfp_document_to_the_hand_list():
     rows = fd.read_manifest(fd.MANIFEST)
     robots = fd.Robots(FakeOpener({}))
     wfp = [r for r in rows if "wfp.org/" in r["url"] and r["url"].split("/")[2] in fd.MANUAL_HOSTS]
-    assert len(wfp) == 51 and all(robots.allows(r["url"])[0] is False for r in wfp)
+    assert len(wfp) == 92 and all(robots.allows(r["url"])[0] is False for r in wfp)

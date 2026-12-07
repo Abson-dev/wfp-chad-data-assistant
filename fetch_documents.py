@@ -67,6 +67,8 @@ class Robots:
         self.opener, self.parsers = opener, {}
 
     def allows(self, url: str) -> tuple[bool, str]:
+        if not (url or "").strip():
+            return False, "no public link recorded: save it by hand"
         parts = urlsplit(url)
         host = parts.netloc.lower()
         if parts.scheme not in ("http", "https") or not host:

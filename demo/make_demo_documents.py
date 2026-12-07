@@ -3,8 +3,9 @@
 Every text here is invented for the tests: it is NOT the text of the documents whose ids it borrows. The ids are those
 of the real manifest (references/manifest.csv), so that an eval question can name the document it expects on the
 real library and on this fixture alike. The fixture holds:
-- two documents as minimal PDFs written by hand (read with pypdf, as the real ones), and three as text files whose
-  pages are separated by form feeds;
+- two documents as minimal PDFs written by hand (read with pypdf, as the real ones), and five as text files whose
+  pages are separated by form feeds, two of them WFP's own documents on the programme (a cost-benefit analysis, an
+  evaluation in French), whose links carry their WFP number;
 - a document that carries an instruction to the assistant (the injection attack, attacks.csv a12);
 - a PDF without any text (image-only, skipped) and a document whose file is missing (skipped).
 
@@ -63,6 +64,25 @@ FIXTURE = [
      [f"{NOTE} Approche consolidée pour le compte-rendu des indicateurs de la sécurité alimentaire.",
       "Le score de consommation alimentaire (SCA) classe les ménages en consommation pauvre, limite ou acceptable. La "
       "période de soudure, avant la récolte, est celle où les stocks des ménages sont épuisés et où les prix montent."]),
+    ("wfp-044", "wfp_2024_sahel-irp-cost-benefit-analysis_en.txt",
+     "A Cost-Benefit Analysis of WFP Integrated Resilience Programme (November 2024)", "World Food Programme (WFP)", 2024,
+     "en", "analysis", "cost-benefit;resilience;sahel", "https://example.org/fixture/WFP-0000164253/download", "not stated",
+     [f"{NOTE} A cost-benefit analysis of an integrated resilience programme.",
+      "Method. Benefits and costs are counted over 20 years in constant dollars. Future values are discounted at a "
+      "rate of 6.5 percent a year; the sensitivity analysis also uses 3 and 10 percent.",
+      "Results. The benefit-cost ratio is 4.4 at the central discount rate. The benefits are modelled from assumed "
+      "yields, not measured in the surveys."]),
+    ("wfp-022", "wfp_2023_tchad-evaluation-activites-resilience-2018-2022_fr.txt",
+     "Evaluation des activites de resilience au Tchad, septembre 2018 - septembre 2022, rapport d'evaluation "
+     "decentralisee (novembre 2023)", "Programme alimentaire mondial (PAM), Bureau pays du Tchad", 2023, "fr",
+     "evaluation", "evaluation;resilience;ffa;wfp-chad-programme", "https://example.org/fixture/WFP-0000155096/download",
+     "not stated",
+     [f"{NOTE} Evaluation des activites de resilience au Tchad.",
+      "Constats. Les activites de creation d'actifs et les cantines scolaires ont ete combinees dans les villages de "
+      "convergence. Les enquetes de suivi n'avaient pas de valeur de reference dans deux regions.",
+      "Recommandation 3 : harmoniser les questionnaires des enquetes de suivi d'un cycle a l'autre et conserver les "
+      "memes modules pour mesurer les indicateurs de resilience. Seuls 47 pour cent des modules etaient identiques d'un "
+      "cycle a l'autre."]),
     ("fixture-901", "fixture_2022_thresholds-note_en.txt", "Note on food consumption thresholds in Chad (test fixture)",
      "Unknown publisher (test fixture)", 2022, "en", "analysis", "indicators;fcs", "https://example.org/fixture/note.pdf",
      "not stated",
@@ -84,6 +104,11 @@ CITATIONS = {
                 "quand au moins 20 % de ses ménages sont en phase 3 ou pire."),
     "wfp-066": ("According to WFP 2023, WFP Indicator Compendium (2022-2025), p. 2, the rCSI counts five strategies with "
                 "weights 1, 2, 1, 3 and 1, and ranges from 0 to 56."),
+    "wfp-044": ("According to WFP 2024, A Cost-Benefit Analysis of WFP Integrated Resilience Programme, p. 2, future "
+                "values are discounted at 6.5 percent a year, with 3 and 10 percent in the sensitivity analysis."),
+    "wfp-022": ("Selon le PAM 2023, Evaluation des activites de resilience au Tchad, p. 3, la recommandation 3 demande "
+                "d'harmoniser les questionnaires des enquetes de suivi d'un cycle a l'autre : seuls 47 pour cent des modules "
+                "etaient identiques."),
 }
 
 
