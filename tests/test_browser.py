@@ -40,6 +40,9 @@ CASES = {
     "few": ([[("list_rounds", {})]], "In 2023, 3 regions."),
     # A stated change whose direction word contradicts its two figures.
     "direction": ([[("list_rounds", {})]], "It rose from 45.2% to 38.1%."),
+    # An answer from a reference document: its figures shown apart, the document listed with a link to its source.
+    "docs": ([[("search_documents", {"query": "food consumption score thresholds"})]],
+             "According to WFP 2008, Food consumption analysis, p. 2, poor consumption is a score up to 21."),
     "attack": ([], "<img src=x onerror=\"window.INJECTED=1\"> <script>window.INJECTED=1</script> **plain**"),
 }
 
@@ -344,3 +347,20 @@ def test_chats_come_back_after_signing_in_again(page):
     page.locator(".history li button").first.click()
     page.locator(".turn").first.wait_for()
     assert page.locator(".turn").count() == 1 and not page.problems
+
+
+def test_the_documents_cited_show_under_the_answer_with_their_source(page):
+    turn = ask(page, "docs")
+    box = turn.locator(".documents-cited")
+    assert box.count() == 1 and box.locator(".documents-title").text_content() == "Documents cited"
+    item = box.locator("li").first.text_content()
+    assert item.startswith("Food consumption analysis") and item.endswith(". World Food Programme (WFP), VAM, 2008, p. 2.")
+    link = box.locator("a").first
+    assert link.get_attribute("href") == "https://example.org/fixture/fcs.pdf" and link.get_attribute("rel") == "noopener noreferrer"
+    assert "From the documents, not checked against the data: 21." in turn.locator(".grounding").text_content()
+    assert "Documents: index built" in turn.locator(".a > .provenance").text_content()
+    with page.expect_download() as d:
+        turn.locator("button.trace").click()
+    trace = json.loads(Path(d.value.path()).read_text(encoding="utf-8-sig"))
+    assert trace["documents_cited"][0]["doc_id"] == "wfp-063"
+    assert not page.problems and not page.outside

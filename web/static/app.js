@@ -121,16 +121,21 @@
     const skipped = g.skipped ? ` ${g.skipped} not checked (whole numbers up to 12 and years).` : "";
     const unit = g.unit_unchecked ? ` Unit not checked for ${g.unit_unchecked} (found among values whose unit the tables do not state).` : "";
     const corrected = g.corrected ? " The answer was rewritten once after the check found a contradiction." : "";
+    // Figures found only in the documents' text: the documents' own, shown apart, never verified data figures.
+    const nd = g.documents_checked || 0;
+    const docs = (g.from_documents || []).length ? ` From the documents, not checked against the data: ${g.from_documents.join(", ")}.` : "";
     if (g.ok) {
-      const found = g.checked ? `All ${g.checked} figures checked in this answer were found in the tool results.` : "No figure to check in this answer.";
-      return el("p", "grounding ok", found + skipped + unit + corrected);
+      const n = g.checked - nd;
+      const found = nd ? (n ? `All ${n} figures checked against the data were found in the tool results.` : "No figure of the data in this answer.")
+        : g.checked ? `All ${g.checked} figures checked in this answer were found in the tool results.` : "No figure to check in this answer.";
+      return el("p", "grounding ok", found + docs + skipped + unit + corrected);
     }
     const parts = [];
     if ((g.unverified || []).length) parts.push(`Not found in the tool results, check before use: ${g.unverified.join(", ")}.`);
     if ((g.from_question || []).length) parts.push(`Found only in the question, an earlier answer or the instructions, not in this question's tool results: ${g.from_question.join(", ")}.`);
     if ((g.unit_mismatch || []).length) parts.push(`In the tool results only with another unit (a count written as a percentage, or the reverse): ${g.unit_mismatch.join(", ")}.`);
     (g.direction_mismatch || []).forEach((d) => parts.push(`Direction contradicts the figures: the answer says it ${d.says === "rise" ? "rose" : "fell"}, but they go from ${d.from} to ${d.to} ("${d.sentence}").`));
-    const p = el("p", "grounding warn", parts.join(" ") + skipped + unit + corrected);
+    const p = el("p", "grounding warn", parts.join(" ") + docs + skipped + unit + corrected);
     p.title = "The assistant must take every figure from its tools, and state its changes and units as the tools give them.";
     return p;
   }
@@ -145,6 +150,8 @@
     if (data.length) parts.push("Data: " + data.join(", "));
     const agent = [p.agent_version ? `version ${p.agent_version}` : "", p.agent_commit ? `commit ${String(p.agent_commit).slice(0, 7)}` : ""].filter(Boolean);
     if (agent.length) parts.push("Assistant: " + agent.join(", "));
+    const docs = p.documents;
+    if (docs && docs.built_at) parts.push(`Documents: index built ${String(docs.built_at).slice(0, 10)}, manifest ${String(docs.manifest_fingerprint || "").slice(0, 12)}, ${docs.documents} documents`);
     if (p.model) parts.push(`Model: ${p.model}`);
     if ((p.rounds || []).length) parts.push("Rounds: " + p.rounds.join(", "));
     if ((p.periods || []).length) parts.push("Years or periods: " + p.periods.join(", "));
@@ -183,12 +190,36 @@
     return box;
   }
 
+  // The reference documents the answer cites (wfp_agent/documents.py, cited): title, organisation, year, pages, and a
+  // link to the source (http or https only; no local file is served).
+  function documentsCited(entry) {
+    const list = entry.documents_cited || [];
+    if (!list.length) return null;
+    const box = el("div", "documents-cited");
+    box.append(el("p", "documents-title", "Documents cited"));
+    const ul = el("ul");
+    list.forEach((d) => {
+      const li = el("li");
+      if (/^https?:\/\//.test(d.url || "")) {
+        const a = el("a", "", d.title);
+        a.href = d.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+        li.append(a);
+      } else li.append(el("span", "", d.title));
+      const pages = (d.pages || []).length ? `, p. ${d.pages.join(", ")}` : "";
+      li.append(document.createTextNode(`. ${d.organisation}, ${d.year}${pages}.`));
+      ul.append(li);
+    });
+    box.append(ul);
+    return box;
+  }
+
   // Everything behind an answer, to audit or rebuild it: question, answer, tool calls and what they returned, model and data version.
   function traceButton(entry) {
     const b = el("button", "trace", "Download the trace (JSON)");
     b.type = "button";
     b.onclick = () => download(`WFP_Chad_trace_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, "")}.json`,
-      JSON.stringify({ question: entry.question, answer: entry.text, grounding: entry.grounding, cautions: entry.cautions || [], provenance: entry.provenance,
+      JSON.stringify({ question: entry.question, answer: entry.text, grounding: entry.grounding, cautions: entry.cautions || [],
+        documents_cited: entry.documents_cited || [], provenance: entry.provenance,
         tool_calls: entry.tool_calls, tool_outputs: entry.tool_outputs, published: entry.published }, null, 2), "application/json");
     return b;
   }
@@ -263,6 +294,8 @@
       }
       const k = cautions(entry);
       if (k) a.append(k);
+      const dc = documentsCited(entry);
+      if (dc) a.append(dc);
       const g = grounding(entry);
       if (g) a.append(g);
       const prov = answerProvenance(entry);

@@ -492,3 +492,59 @@ def catalogue(topic: str | None = None, organisation: str | None = None, languag
     if lang:
         rows = [r for r in rows if r["language"] == lang]
     return rows
+
+
+# ---- The documents an answer cites ------------------------------------------------------------------------------------
+
+PAGE = re.compile(r"\b(?:pp?|pages?)\.?\s*(\d+)(?:\s*[-\u2013]\s*(\d+))?", re.IGNORECASE)
+
+
+def short_title(title: str) -> str:
+    """The title up to its first separator (comma, colon, parenthesis, dash) after at least 20 characters."""
+    for m in re.finditer(r"\s*(?:[,:;(\[]| - )", title or ""):
+        if m.start() >= 20:
+            return title[:m.start()]
+    return title or ""
+
+
+def organisation_names(organisation: str) -> list[str]:
+    """The names an answer may give an organisation, as words: its acronyms in parentheses, its first name, and their
+    equivalents (WFP and PAM...)."""
+    names = [x for x in re.findall(r"\(([^)]+)\)", organisation or "")]
+    names.append(re.split(r"\s*(?:\(|,| and | et )", organisation or "")[0])
+    out = [" ".join(tokens(n)) for n in names]
+    for n in list(out):
+        out += organisation_aliases(n)
+    return [x for x in dict.fromkeys(out) if x]
+
+
+def pages_said(answer: str) -> set[int]:
+    """The page numbers an answer cites: "p. 12", "pp. 12-14", "page 3"."""
+    out: set[int] = set()
+    for m in PAGE.finditer(answer or ""):
+        a = int(m.group(1))
+        b = int(m.group(2)) if m.group(2) else a
+        out.update(range(a, min(b, a + 50) + 1))
+    return out
+
+
+def cited(answer: str, hits: list[dict]) -> list[dict]:
+    """The reference documents an answer cites, among the passages the tools returned in this question: a document is
+    cited when the answer names its id or its short title, or names its organisation and year with a page of a passage
+    returned. Each with its title, organisation, year, the returned pages the answer cites, url and licence."""
+    text, said = words(answer), pages_said(answer)
+    years = set(tokens(answer))
+    by_doc: dict[str, list[dict]] = {}
+    for h in hits:
+        by_doc.setdefault(h["doc_id"], []).append(h)
+    out = []
+    for doc_id, hs in by_doc.items():
+        h = hs[0]
+        title = words(short_title(h.get("title", "")))
+        pages = sorted({int(x["page"]) for x in hs} & said)
+        named = words(doc_id) in text or (len(title.split()) >= 2 and title in text)
+        by_org = str(h.get("year")) in years and any(f" {n} " in text for n in organisation_names(h.get("organisation", "")))
+        if named or (by_org and pages):
+            out.append({"doc_id": doc_id, "title": h.get("title", ""), "organisation": h.get("organisation", ""),
+                        "year": h.get("year"), "pages": pages, "url": h.get("url", ""), "licence": h.get("licence", "")})
+    return out

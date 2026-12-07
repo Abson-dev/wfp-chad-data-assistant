@@ -103,6 +103,11 @@ table.data tbody tr:nth-child(even) td { background: #F8FAFB; }
 .cautions { margin: .4rem 0; padding: .35rem .7rem; border-left: 3px solid var(--amber); background: var(--amber-pale); border-radius: 0 6px 6px 0; font-size: .82rem; color: var(--ink); }
 .cautions-title { margin: 0 0 .15rem; font-weight: 650; color: var(--amber); }
 .cautions ul { margin: 0; padding-left: 1.2rem; }
+/* The reference documents an answer cites, with a link to their source */
+.documents-cited { margin: .4rem 0; padding: .35rem .7rem; border-left: 3px solid var(--teal-dark); background: var(--teal-pale); border-radius: 0 6px 6px 0; font-size: .82rem; color: var(--ink); overflow-wrap: anywhere; }
+.documents-title { margin: 0 0 .15rem; font-weight: 650; color: var(--teal-dark); }
+.documents-cited ul { margin: 0; padding-left: 1.2rem; }
+.documents-cited a { color: var(--teal-dark); }
 button.trace { margin-top: .4rem; padding: .25rem .6rem; border: 1px solid var(--grid); border-radius: 6px; background: var(--surface); color: var(--ink-2); font-size: .8rem; }
 button.trace:hover { border-color: var(--teal); color: var(--teal-dark); }
 

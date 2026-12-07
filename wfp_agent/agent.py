@@ -12,6 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 from . import __version__, grounding, llm, results, tools
+from . import documents as refdocs
 
 # Trust the certificates of the operating system, not only Python's own list: on networks that inspect HTTPS
 # (CGIAR's Cato Networks, Zscaler...) the API's certificate is signed by the network's root, which Windows trusts.
@@ -43,7 +44,7 @@ class Answer:
     # them (grounding.check). "corrected": the model rewrote its answer once after the check found a mismatch.
     grounding: dict = field(default_factory=lambda: {"checked": 0, "skipped": 0, "unverified": [], "from_question": [],
                                                      "unit_mismatch": [], "unit_unchecked": 0, "direction_mismatch": [],
-                                                     "ok": True})
+                                                     "from_documents": [], "documents_checked": 0, "ok": True})
     # What produced the answer (provenance()): model, assistant version and commit, data version and fingerprint, demo
     # or real data, rounds and periods covered. Shown under the answer and kept in the trace.
     provenance: dict = field(default_factory=dict)
@@ -55,6 +56,8 @@ class Answer:
     # Tokens by kind, for the cost of a question: input not read from the cache, output, cache reads and cache writes.
     # input_tokens above is the sum of the three kinds of input.
     usage: dict = field(default_factory=dict)
+    # The reference documents the answer cites (documents.cited): id, title, organisation, year, pages, url, licence.
+    documents_cited: list[dict] = field(default_factory=list)
 
 
 # The label of a caution carried over from the earlier answer to a follow-up that called no tool.
@@ -140,7 +143,7 @@ class WfpAgent:
         checked = Answer("").grounding
         if text and not refused:
             unchecked = [question, *earlier, SYSTEM]
-            checked = grounding.check(text, list(tools.OUTPUTS), unchecked=unchecked)
+            checked = grounding.check(text, list(tools.OUTPUTS), unchecked=unchecked, documents=list(tools.DOC_OUTPUTS))
             # A stated change or a unit that contradicts the tool results: the model corrects its answer, once, if the
             # question has a model call and time left. The check shown is that of the answer kept.
             fix = grounding.problems(checked)
@@ -150,15 +153,17 @@ class WfpAgent:
                 corrected = self._correct(messages, text, fix, definitions, left, usage)
                 if corrected:
                     text = corrected
-                    checked = {**grounding.check(text, list(tools.OUTPUTS), unchecked=unchecked), "corrected": True}
+                    checked = {**grounding.check(text, list(tools.OUTPUTS), unchecked=unchecked,
+                                                 documents=list(tools.DOC_OUTPUTS)), "corrected": True}
                 n_in, n_out = usage["input"] + usage["cache_read"] + usage["cache_write"], usage["output"]
         # Keep only the question and the final answer in the history (append-only).
         self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": text or "(no text)"}]
         published = tools.PUBLISHED[0] if tools.PUBLISHED else results.default_publication(
             tools.RESULTS, tools._table("rounds.csv")["round"].tolist(), tools.LIMITS)
         prov = provenance(tools.RESULTS)
+        cited = refdocs.cited(text, tools.DOC_HITS) if text and not refused else []
         return Answer(text, list(tools.TRACE), n_in, n_out, refused, with_provenance(published, prov), checked, prov,
-                      list(tools.OUTPUTS), self._cautions(), usage)
+                      tools.tool_outputs(), self._cautions(), usage, cited)
 
     def _correct(self, messages: list[dict], text: str, fix: list[str], definitions: list[dict], left: float,
                  usage: dict) -> str | None:
@@ -240,7 +245,8 @@ def coverage(tables: list[tuple[pd.DataFrame, dict]]) -> dict:
 
 def provenance(stored: dict | None = None) -> dict:
     """What produced an answer, so that a reader can see it and rebuild it: the model, the assistant's version and
-    commit, the data (merged file, build date, fingerprint of the tables), demo or real data, and the rounds and
+    commit, the data (merged file, build date, fingerprint of the tables), demo or real data, the version of the
+    reference document index (build date, manifest fingerprint, documents; None without an index), and the rounds and
     periods of the question's tables (stored: tools.RESULTS). Names, dates, hashes and versions only."""
     try:
         info = tools.build_info()
@@ -249,7 +255,7 @@ def provenance(stored: dict | None = None) -> dict:
     keep = ("merged_file", "built_at", "dashboard_run", "synthetic", "tables_fingerprint")
     out = {"model": MODEL, "provider": PROVIDER.provider, "effort": EFFORT, "agent_version": __version__,
            "agent_commit": agent_commit(), "data_mode": "demo" if info.get("synthetic") else "real" if info else "none",
-           "data": {k: info[k] for k in keep if k in info}}
+           "data": {k: info[k] for k in keep if k in info}, "documents": refdocs.index_info()}
     if stored is not None:
         out.update(coverage([(s["rows"], s.get("args") or {}) for s in stored.values()]))
     return out
