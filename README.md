@@ -1,3 +1,5 @@
+<img src="web/static/logo.svg" alt="" width="64" height="64">
+
 # WFP Chad data assistant
 
 [![Tests](https://github.com/Abson-dev/wfp-chad-data-assistant/actions/workflows/tests.yml/badge.svg)](https://github.com/Abson-dev/wfp-chad-data-assistant/actions/workflows/tests.yml)

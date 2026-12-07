@@ -22,12 +22,15 @@ button { cursor: pointer; }
 .lock label { font-weight: 650; font-size: .82rem; margin-top: .6rem; }
 .lock input { padding: .55rem .7rem; border: 1px solid var(--grid); border-radius: 8px; }
 .lock button { padding: .6rem; border: 0; border-radius: 8px; background: var(--teal); color: #fff; font-weight: 700; }
+.lock-logo { width: 56px; height: 56px; align-self: center; }
 .lock .error { color: var(--red); min-height: 1.2em; }
 
 /* Layout */
 .app { display: grid; grid-template-columns: 272px minmax(0, 1fr); height: 100vh; }
 .side { background: var(--navy); color: #fff; padding: 1.1rem 1rem; display: flex; flex-direction: column; gap: .8rem; min-height: 0; }
-.brand { display: flex; flex-direction: column; line-height: 1.25; }
+.brand { display: flex; align-items: center; gap: .6rem; }
+.brand-logo { flex: 0 0 auto; width: 32px; height: 32px; }
+.brand-name { display: flex; flex-direction: column; line-height: 1.25; }
 .brand-title { font-size: 1.05rem; font-weight: 750; }
 .brand-sub { color: var(--navy-text); font-size: .8rem; }
 .new-chat { display: flex; justify-content: space-between; padding: .55rem .75rem; background: transparent; color: #fff; border: 1px solid var(--navy-2); border-radius: 8px; font-weight: 650; }
