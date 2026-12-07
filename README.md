@@ -18,6 +18,12 @@ It is the AI companion of the [WFP Chad data merging repository](https://github.
 
 > **Status: tested offline, not yet with the live model.** The tools, the build, the web app and the security rules are tested, on invented data and on the real tables. The quality of the model's own answers is not: run [the evals](#test-it) before relying on it.
 
+![The home page of the web app on the invented dashboard](docs/screenshots/home.png)
+
+![A trend by season, with the table behind it, on the invented dashboard](docs/screenshots/trend-chart.png)
+
+*Invented dashboard and scripted replies (or the server's fixed example), as in every screenshot here: no figure is real. `python docs/make_screenshots.py` takes them again.*
+
 ## Try it in two minutes
 
 No survey data and no API key are needed to see the tools work on an invented dashboard. You need Python 3.11 or [conda](https://conda-forge.org/download/).
@@ -96,6 +102,8 @@ In the web app, the welcome page and the side bar also give:
 - **How it works** and **Rounds and data**: how an answer is made and checked, how to read the figures, the data version, the rounds and the tools.
 - **An opinion under each answer** (useful or not, with a comment), kept in `feedback.jsonl` in the state folder, with the account that gave it. Read it to find weak answers; a question that failed is a good new line for `evals/questions.csv`.
 
+![The fixed example written by the server, on the invented dashboard](docs/screenshots/example.png)
+
 ## What it can answer
 
 | About | Tool | Gives |
@@ -117,6 +125,10 @@ In the web app, the welcome page and the side bar also give:
 | **The reader** | `publish_result` | The checked table and chart under the answer |
 
 **It cannot:** weight the figures, give confidence intervals or significance tests, go below the region, compute a new indicator, or see a household. Correlations describe regions, not households. Child (MAD) and women's (MDD-W) diet data are not in the merged file. It says so rather than guess.
+
+![Regions ranked on one indicator, on the invented dashboard](docs/screenshots/region-ranking.png)
+
+![How a variable was merged across the rounds, on the invented dashboard](docs/screenshots/merge-trace.png)
 
 ## Use it on the real data
 
@@ -251,6 +263,7 @@ Only the evals say how good the model's answers are, and only the expert grading
 ├── references/            the manifest of the reference documents (metadata only) and the search synonyms
 ├── skill/                 the same tools as a skill for any assistant
 ├── demo/                  the invented dashboard behind the demo and the tests
+├── docs/                  agent card, partner installation, screenshots and the script that takes them
 ├── tests/, evals/         offline tests; live evals
 ├── local/                 the web app's state where LOCALAPPDATA is not set, not versioned
 └── data/, demo_data/      generated, not versioned
