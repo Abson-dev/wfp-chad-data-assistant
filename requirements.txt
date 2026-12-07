@@ -5,3 +5,4 @@ numpy==2.4.6
 fastapi==0.165.1
 uvicorn==0.55.0
 truststore==0.10.5
+pypdf==7.3.0

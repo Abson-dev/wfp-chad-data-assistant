@@ -40,6 +40,8 @@ def show(answer, sources: bool) -> None:
     for d in g.get("direction_mismatch") or []:
         print(f"Direction contradicts the figures: the answer says it {'rose' if d['says'] == 'rise' else 'fell'}, but they "
               f"go from {d['from']} to {d['to']} (\"{d['sentence']}\").\n")
+    if g.get("from_documents"):
+        print("From the documents, not checked against the data: " + ", ".join(g["from_documents"]) + ".\n")
     if g.get("unit_unchecked"):
         print(f"Unit not checked for {g['unit_unchecked']} figure(s): found among values whose unit the tables do not state.\n")
     if g.get("corrected"):
@@ -47,6 +49,12 @@ def show(answer, sources: bool) -> None:
     if g["ok"] and (g["checked"] or skipped):
         print((f"All {g['checked']} figures checked were found in the tool results." if g["checked"] else "No figure to check.")
               + skipped + "\n")
+    if answer.documents_cited:
+        print("Documents cited:")
+        for d in answer.documents_cited:
+            pages = f", p. {', '.join(map(str, d['pages']))}" if d["pages"] else ""
+            print(f"  - {d['title']}. {d['organisation']}, {d['year']}{pages}. {d['url']}")
+        print()
     if sources and answer.tool_calls:
         print("Sources (tool calls):")
         for c in answer.tool_calls:
@@ -59,6 +67,8 @@ def show(answer, sources: bool) -> None:
         print(f"Provenance: {mode}; merged file {d.get('merged_file', '?')}, tables built {str(d.get('built_at', '?'))[:10]}, "
               f"fingerprint {str(d.get('tables_fingerprint', 'not recorded'))[:12]}; assistant {p.get('agent_version')}, "
               f"commit {str(p.get('agent_commit', 'unknown'))[:7]}" + (f"; rounds {', '.join(p['rounds'])}" if p.get("rounds") else "")
+              + (f"; documents: index built {str(p['documents']['built_at'])[:10]}, manifest "
+                 f"{str(p['documents']['manifest_fingerprint'])[:12]}, {p['documents']['documents']} documents" if p.get("documents") else "")
               + ".")
     print(f"[{MODEL} · {answer.input_tokens:,} input / {answer.output_tokens:,} output tokens]\n")
 

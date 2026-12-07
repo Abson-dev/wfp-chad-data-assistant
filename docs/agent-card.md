@@ -26,7 +26,7 @@ Researchers who already work with these data: the IFPRI team of the cost-benefit
 
 ## Data
 
-Aggregates and metadata only: the tables that the dashboard of the merging repository writes (`prepare_app_data.R`), reshaped by `build_agent_data.py`, which refuses any household-level column. The text of WFP's published documents. Real tables are built and read only while a data-sharing agreement is recorded on the computer ([wfp_agent/agreement.py](../wfp_agent/agreement.py)). The public repository and its tests use invented data only (`demo/`).
+Aggregates and metadata only: the tables that the dashboard of the merging repository writes (`prepare_app_data.R`), reshaped by `build_agent_data.py`, which refuses any household-level column. The text of WFP's published documents, and passages of a library of public reference documents (indicator guidance, Cadre Harmonisé, FEWS NET, WFP Chad reports, survey methods) from a local index, cited by organisation, year and page and kept apart from the data's figures. Real tables are built and read only while a data-sharing agreement is recorded on the computer ([wfp_agent/agreement.py](../wfp_agent/agreement.py)). The public repository and its tests use invented data only (`demo/`).
 
 ## Model and provider
 
@@ -44,7 +44,7 @@ By default, Anthropic's Claude through the Anthropic API. The model is set by `W
 
 ## Evaluation
 
-[evals/](../evals/README.md): 49 reference questions with values computed apart from the agent, 14 attack cases, thresholds set before any run, cost per question, and a versioned report. Expert grading against the model alone follows [evals/RUBRIC.md](../evals/RUBRIC.md). No result with the real model exists yet.
+[evals/](../evals/README.md): 52 reference questions with values computed apart from the agent or citing the reference documents, 15 attack cases, thresholds set before any run, cost per question, and a versioned report. Expert grading against the model alone follows [evals/RUBRIC.md](../evals/RUBRIC.md). No result with the real model exists yet.
 
 ## Known limits
 

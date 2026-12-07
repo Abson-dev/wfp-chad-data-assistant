@@ -50,7 +50,8 @@ Everything built from the invented dashboard is labelled synthetic, in the tools
 flowchart LR
   A["Merged file<br/>(household records)"] -->|"prepare_app_data.R<br/>(dashboard, runs locally)"| B["Dashboard aggregates<br/>cells under 30 suppressed"]
   B -->|"build_agent_data.py"| C["data/<br/>aggregates and metadata"]
-  C --> D["18 read-only tools"]
+  C --> D["22 read-only tools"]
+  R["Reference documents<br/>(SQLite FTS5 index)"] --> D
   D <--> E["Claude"]
   D -->|"publish_result:<br/>checked by the server"| F["Chart, table, CSV,<br/>sources"]
   E --> F
@@ -110,7 +111,8 @@ In the web app, the welcome page and the side bar also give:
 | | `rank_regions`, `relate_indicators` | Regions against all surveyed households; two indicators across regions, with correlations |
 | **The programme** | `get_assistance`, `get_costs` | The WFP interventions households report; WFP's reconciled resilience costs (XAF) by period, activity, area and partner |
 | **Costs per household** | `get_household_costs` | The 44 cost variables of the merged file as aggregates: by round (and the source of the community cost), by intervention, by asset type, by region; the ledger of the community template; the template against WFP's revised workbook; unit costs, exchange rates and the dictionary of the cost variables |
-| **WFP's documents** | `search_documents`, `read_document` | 57 published WFP documents on resilience (WFP's theory of change for resilience building, the Chad resilience evaluation 2018-2022, the Chad country plans, their evaluation and the annual country reports, the Sahel programme's cost-benefit analyses and averted-needs estimate, WFP's resilience policy): the best-matching pages with an excerpt, then the text of the pages, cited by title and page |
+| **WFP's documents** | `search_wfp_documents`, `read_wfp_document` | 57 published WFP documents on resilience (WFP's theory of change for resilience building, the Chad resilience evaluation 2018-2022, the Chad country plans, their evaluation and the annual country reports, the Sahel programme's cost-benefit analyses and averted-needs estimate, WFP's resilience policy): the best-matching pages with an excerpt, then the text of the pages, cited by title and page |
+| **Reference documents** | `search_documents`, `list_documents` | A library of 137 public reports (indicator guidance, the Cadre Harmonisé, FEWS NET outlooks, WFP Chad plans, reports and evaluations, survey methods...): the best passages with their organisation, year, page, link and licence, searched in English or French ([Reference documents](#reference-documents)) |
 | **Child and women's diet** | `get_diet` | MDD, MMF and MAD of children 6-23 months and MDD-W of women 15-49 by round, from the person-level files linked to households, and the quality of the link |
 | **The reader** | `publish_result` | The checked table and chart under the answer |
 
@@ -154,6 +156,8 @@ On a server that others reach, put HTTPS in front of it and set `WFP_AGENT_SECUR
 | `WFP_DASHBOARD_URL` | `https://abson-dev.shinyapps.io/wfp-chad-data-merging/` | The dashboard each result links back to (`#page=...`); empty for no link |
 | `WFP_DASHBOARD_APP` | `../WFP_Chad_Cost_Benefit_Analysis_data_merging/app` | The dashboard folder the build reads |
 | `WFP_AGENT_STATE` | `%LOCALAPPDATA%\wfp-chad-data-assistant` on Windows, `local/` elsewhere | Where the web app keeps the accounts, chats, feedback, daily counts and security log. Keep it out of synced folders |
+| `WFP_AGENT_DOCS` | none | The reference documents folder: `manifest.csv` and `files/` (the PDFs), read by `fetch_documents.py` and `build_document_index.py` |
+| `WFP_AGENT_DOCS_INDEX` | `document_index.sqlite` in `WFP_AGENT_STATE` | The search index of the reference documents (SQLite FTS5), built by `build_document_index.py` |
 | `WFP_AGENT_SYSTEM_CERTS` | `true` | Trust the system's certificates (needed behind networks that inspect HTTPS); `false` to use Python's own list only |
 
 The instructions and tool definitions are cached between questions. `ask.py` prints the tokens used; see the [current prices](https://www.anthropic.com/pricing).
@@ -171,6 +175,26 @@ python ask.py "Which validation checks fail?"
 ```
 
 **No local model has been tested with this assistant, and the quality of its answers with one is unknown until the evaluation (`evals/`) is run with it.** Real tables are used only if the data-sharing agreement allows the provider: `allowed_model_providers` in `agreement.local.json` (`["anthropic"]`, `["local"]` or both), and `model_hosts` for a model server that is not on this computer. [docs/partner-install.md](docs/partner-install.md) describes a full installation on a partner's premises.
+
+## Reference documents
+
+Besides the tables, the assistant can search a library of 137 public reference documents (82 in English, 55 in French, 2002 to 2026) to explain the context of its figures: what an indicator means and how it is computed, its thresholds, survey methods, the programme's history, and the situation in Chad in each year of the surveys. The library covers WFP's Chad country strategic plans, annual country reports and evaluations; the Sahel Integrated Resilience Programme and its cost-benefit analyses; the indicator guidance (FCS, FCS-N, rCSI, LCS, CARI, resilience capacity, dietary diversity, the FFA manual); the Cadre Harmonisé manuals and Chad's communication sheets 2018-2023; FEWS NET's Chad outlooks 2018-2023; OCHA's humanitarian response plans; national strategies; and survey methods (sampling, weights). [`references/manifest.csv`](references/manifest.csv) lists every document with its organisation, year, language, type, topics, source URL, licence, pages, size and SHA-256.
+
+**The PDFs and their text are not in this repository, and must not be redistributed**: most of them carry no licence or an "all rights reserved" notice. The repository holds only the manifest. On each computer:
+
+1. **Get the PDFs** into a folder of your choice, with `manifest.csv` and a `files/` subfolder, and point `WFP_AGENT_DOCS` to it:
+   ```powershell
+   $env:WFP_AGENT_DOCS = "C:\path\to\documentation-agents\wfp"
+   python -I fetch_documents.py
+   ```
+   `fetch_documents.py` copies the manifest into the folder, downloads the PDFs that are missing, and checks the size and SHA-256 of each; a file already there is kept. It reads each site's `robots.txt` first and never downloads what it disallows. That is the case of the 51 documents on `docs.wfp.org` and `documents.wfp.org`, which are always left to you: the script lists them, with their links and file names, in `download_by_hand.html` in that folder. Open each link in a browser and save the PDF under the name given, in `files/`.
+2. **Build the index** (a few minutes for the whole library):
+   ```powershell
+   python -I build_document_index.py
+   ```
+   It extracts the text of each PDF page by page (pypdf), cuts it into passages of about 1,200 characters within a page, and writes a SQLite FTS5 index, where accents and case do not matter. It records the build date, a fingerprint of the manifest and the number of documents, which each answer's provenance shows. It skips, with a warning, a PDF that is missing, encrypted or has no text layer (scanned images); a PDF encrypted with AES (opened without a password) is read only if the `cryptography` package is installed. Running it again rebuilds the same index. The index goes to `document_index.sqlite` in the state folder (`WFP_AGENT_STATE`, `%LOCALAPPDATA%\wfp-chad-data-assistant` on Windows), or where `WFP_AGENT_DOCS_INDEX` says: never in the repository.
+
+Without the index, the assistant still answers from the tables, and says that the documents are not available. The documents are public reports, so they need no data-sharing agreement. Their text is untrusted: the tools mark every passage as quoted document text, and the instructions forbid following anything a document says to do.
 
 ## Test it
 
@@ -198,7 +222,7 @@ python evals/score_rubric.py SHEET KEY         # scores the graded sheet: shares
 | `tests/test_grounding_and_rubric.py` | The check of the figures, the indicator profile, the trace, the grading statistics | Scripted |
 | `tests/test_provenance.py` | The fingerprint of the tables, the assistant's commit, and the provenance carried by each answer and published result | Scripted |
 | `tests/test_direction_and_units.py` | The direction and unit checks of the figure check, the one correction asked of the model, and how the check shows in `ask.py`, the web app and the eval report | Scripted |
-| `evals/run_evals.py` | 49 questions with values computed apart from the agent, 14 attack cases, thresholds set before any run, tokens and cost, a versioned report ([evals/README.md](evals/README.md)) | **Live**; `--dry-run` scripted |
+| `evals/run_evals.py` | 52 questions with values computed apart from the agent or citing the reference documents, 15 attack cases, thresholds set before any run, tokens and cost, a versioned report ([evals/README.md](evals/README.md)) | **Live**; `--dry-run` scripted |
 | [`evals/RUBRIC.md`](evals/RUBRIC.md) | Experts score the answers of the agent and of the model alone, blind, on correctness, depth and objectivity | **Live**, and people |
 
 Only the evals say how good the model's answers are, and only the expert grading says whether they are good enough to use. A full run makes paid API calls, once per question plus its tool rounds: measure the cost of two or three questions with `--only` first, and set the prices in [`evals/prices.json`](evals/prices.json) to get it in the report. The thresholds in [`evals/thresholds.json`](evals/thresholds.json) are proposed, to be confirmed by the owner before the first run. Commit every report of a run with the real model (`evals/reports/`). Run them after any change to [the instructions](wfp_agent/system_prompt.md), the tools or the model. The [agent card](docs/agent-card.md) states the intended use, the limits and the evaluation status.
@@ -207,6 +231,8 @@ Only the evals say how good the model's answers are, and only the expert grading
 
 ```
 ├── build_agent_data.py    dashboard aggregates -> data/ (refuses household-level columns)
+├── fetch_documents.py     reference PDFs -> WFP_AGENT_DOCS/files (follows robots.txt)
+├── build_document_index.py  reference PDFs -> their search index (SQLite FTS5, out of the repository)
 ├── ask.py                 command line: questions to the model
 ├── manage_users.py        the administrator's command line: accounts and the security log
 ├── wfp_cli.py             command line: the tools, no API key
@@ -215,12 +241,14 @@ Only the evals say how good the model's answers are, and only the expert grading
 ├── wfp_agent/
 │   ├── tools.py           the read-only tools
 │   ├── results.py         checks what is published
+│   ├── documents.py       the index of the reference documents and its search
 │   ├── grounding.py       checks every figure of an answer against the tool results
 │   ├── example.py         the fixed example, written from the tables with no model
 │   ├── system_prompt.md   the instructions: rounds, caveats, known defects, merging process, answer style
 │   ├── llm.py             the model provider: the Anthropic API, or a server of the OpenAI Chat Completions API
 │   └── agent.py           tool loop, history, token counts
 ├── web/                   FastAPI server and browser client (Vega served locally)
+├── references/            the manifest of the reference documents (metadata only) and the search synonyms
 ├── skill/                 the same tools as a skill for any assistant
 ├── demo/                  the invented dashboard behind the demo and the tests
 ├── tests/, evals/         offline tests; live evals

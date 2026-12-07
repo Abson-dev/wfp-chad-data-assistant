@@ -8,7 +8,9 @@ precision the answer gives, among the numbers of this question's tool outputs. O
 The question, the earlier turns of the conversation and the instructions are not sources: a number the user wrote,
 or one repeated from an earlier answer (whose tool results are not kept), was not produced by the tools of this
 question. A number found only there is reported apart ("found only in the question, an earlier answer or the
-instructions"); a number found nowhere is unverified. It is a warning, not a proof: a number can be found by
+instructions"); a number found nowhere is unverified. The text the document tools returned (reference documents, WFP's
+documents) is a source of another kind: a number found there and not in the data's tool results is a document's
+figure, reported apart ("from documents"), never counted as a verified figure of the data. It is a warning, not a proof: a number can be found by
 chance, and the check cannot tell whether a found number is used in the right place.
 
 How a number is read:
@@ -339,19 +341,23 @@ def direction_mismatches(answer: str) -> list[dict]:
     return out
 
 
-def check(answer: str, sources: list[str], unchecked: list[str] | None = None) -> dict:
+def check(answer: str, sources: list[str], unchecked: list[str] | None = None, documents: list[str] | None = None) -> dict:
     """Look for each figure of the answer in the sources (this question's tool outputs), and check the direction of
     the changes it states.
 
     unchecked: texts that may contain a figure but cannot vouch for it (the question, earlier turns, the instructions).
+    documents: what the document tools returned; a figure found there and not in the sources is a document's figure.
     Returns {checked: numbers looked for, skipped: numbers not checked (small whole numbers and years),
     unverified: found nowhere, from_question: found only in the unchecked texts, unit_mismatch: found only as a value
     of another unit (the three lists as written), unit_unchecked: how many figures written with a unit were found
-    only among values of unknown unit, direction_mismatch: the sentences whose direction word contradicts their
-    figures (direction_mismatches), ok: every number looked for was found in the sources, with no mismatch}."""
-    src, other = Sources(sources), Sources(unchecked or [])
-    checked, skipped, unit_unchecked = 0, 0, 0
+    only among values of unknown unit, from_documents: found in the documents' text and not in the data's tool results
+    (as written; not an error, not a verified figure of the data), documents_checked: how many figures were so found,
+    direction_mismatch: the sentences whose direction word contradicts their figures (direction_mismatches),
+    ok: every number looked for was found in the sources or the documents, with no mismatch}."""
+    src, other, docs = Sources(sources), Sources(unchecked or []), Sources(documents or [])
+    checked, skipped, unit_unchecked, documents_checked = 0, 0, 0, 0
     unverified: list[str] = []
+    from_documents: list[str] = []
     from_question: list[str] = []
     unit_mismatch: list[str] = []
     for n in _numbers(answer):
@@ -366,6 +372,11 @@ def check(answer: str, sources: list[str], unchecked: list[str] | None = None) -
             unit_unchecked += 1
             continue
         written = n.sign + n.written
+        if documents and docs.find(n) == FOUND:
+            documents_checked += 1
+            if written not in from_documents:
+                from_documents.append(written)
+            continue
         if written in unverified + from_question + unit_mismatch:
             continue
         if found == UNIT_MISMATCH:
@@ -375,6 +386,7 @@ def check(answer: str, sources: list[str], unchecked: list[str] | None = None) -
     directions = direction_mismatches(answer)
     return {"checked": checked, "skipped": skipped, "unverified": unverified, "from_question": from_question,
             "unit_mismatch": unit_mismatch, "unit_unchecked": unit_unchecked, "direction_mismatch": directions,
+            "from_documents": from_documents, "documents_checked": documents_checked,
             "ok": not (unverified or from_question or unit_mismatch or directions)}
 
 
