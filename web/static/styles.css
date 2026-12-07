@@ -87,6 +87,9 @@ table.data td { padding: .25rem .55rem; border-top: 1px solid var(--grid); white
 table.data td.num { text-align: right; }
 table.data tbody tr:nth-child(even) td { background: #F8FAFB; }
 .sources { font-size: .8rem; color: var(--ink-2); }
+.provenance { margin: .4rem 0; font-size: .78rem; color: var(--ink-2); overflow-wrap: anywhere; }
+.provenance p { margin: .2rem 0; }
+.provenance code { background: var(--teal-pale); color: var(--teal-dark); padding: 0 .25rem; border-radius: 4px; }
 .sources summary { cursor: pointer; font-weight: 650; }
 .sources ol { margin: .3rem 0; padding-left: 1.3rem; }
 /* The automatic check of the answer's figures, and the trace download */

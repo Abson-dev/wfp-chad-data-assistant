@@ -23,6 +23,7 @@ Writes data/ (or WFP_AGENT_DATA).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -175,6 +176,17 @@ def drop_extremes(path: Path) -> None:
         pd.read_csv(path, keep_default_na=False, dtype=str).drop(columns=sorted(cols)).to_csv(path, index=False)
 
 
+def fingerprint(folder: Path) -> str:
+    """SHA-256 of the built tables (names and bytes, in name order, build_info.json left out): the version of the data
+    an answer rests on, shown with each answer. The same dashboard output gives the same fingerprint."""
+    h = hashlib.sha256()
+    for f in sorted(folder.rglob("*")):
+        if f.is_file() and f.name != "build_info.json":
+            h.update(f.relative_to(folder).as_posix().encode("utf-8") + b"\0")
+            h.update(f.read_bytes() + b"\0")
+    return h.hexdigest()
+
+
 def boundary_check(folder: Path) -> None:
     for f in folder.glob("*.csv"):
         bad = set(pd.read_csv(f, nrows=0).columns) & FORBIDDEN
@@ -244,7 +256,8 @@ def build(app: Path, out: Path, demo: bool = False, catalogue_csv: Path | None =
             doc_count = len(index)
         keep = ("merged_file", "households", "columns", "min_cell", "mapped_variables", "mapped_variables_extension", "modules_2025", "modules_2026")
         info = {"built_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "synthetic": bool(demo),
-                "dashboard_run": manifest.get("run_utc"), **{k: manifest.get(k) for k in keep}, "documents": doc_count}
+                "dashboard_run": manifest.get("run_utc"), **{k: manifest.get(k) for k in keep}, "documents": doc_count,
+                "tables_fingerprint": fingerprint(tmp)}
         (tmp / "build_info.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
         boundary_check(tmp)
         # Empty the folder rather than delete it: OneDrive and open editors can lock a folder, not its files.

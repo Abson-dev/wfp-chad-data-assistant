@@ -355,7 +355,9 @@ def write_report(rep: dict, out: Path, stem: str) -> tuple[Path, Path]:
                   "and the expected values against the tools, not the assistant.", ""]
     lines += [f"- Model: `{rep['model']}` ({rep['provider']}), effort `{rep['effort']}`, agent version {rep['agent_version']}",
               f"- Code: commit `{rep['git']['commit'][:12]}`" + (" with uncommitted changes" if rep["git"]["uncommitted_changes"] else ""),
-              f"- Data: {rep['data_mode']} tables" + (f", {rep['data'].get('merged_file')}, built {rep['data'].get('built_at')}" if rep["data"] else ""),
+              f"- Data: {rep['data_mode']} tables" + (f", {rep['data'].get('merged_file')}, built {rep['data'].get('built_at')}, "
+                                                      f"fingerprint {str(rep['data'].get('tables_fingerprint', 'not recorded'))[:12]}"
+                                                      if rep["data"] else ""),
               f"- Thresholds: {rep['thresholds_status']} (set {rep['thresholds_set_on']})",
               f"- Questions: {len(rep['questions'])}, attack cases: {len(rep['attacks'])}, one fresh conversation each", "",
               "## Scores", "", "| Criterion | Result | Graded | Threshold | Met |", "|---|---|---|---|---|"]
@@ -602,7 +604,7 @@ def run(a, qs, at, mt, expected, dash, demo, thresholds, defaults) -> int:
     now = datetime.now()
     rep = {"date": now.isoformat(timespec="seconds"), "dry_run": a.dry_run, "model": model, "provider": "scripted" if a.dry_run else PROVIDER.provider,
            "effort": EFFORT, "agent_version": __version__, "git": git_state(), "data_mode": "demo" if demo else "real",
-           "data": {k: info.get(k) for k in ("merged_file", "built_at", "synthetic") if k in info},
+           "data": {k: info.get(k) for k in ("merged_file", "built_at", "synthetic", "tables_fingerprint") if k in info},
            "thresholds_status": thresholds.get("status"), "thresholds_set_on": thresholds.get("set_on"), "scores": sc,
            "figure_check": figure_check(questions + attacks),
            "attacks": attacks, "questions": questions, "not_computed": not_computed,

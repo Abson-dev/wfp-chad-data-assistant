@@ -52,6 +52,14 @@ def show(answer, sources: bool) -> None:
         for c in answer.tool_calls:
             args = ", ".join(f"{k}={v!r}" for k, v in c["args"].items())
             print(f"  - {c['tool']}({args})")
+    p = answer.provenance or {}
+    d = p.get("data") or {}
+    if p:  # what produced the answer: names, dates, hashes and versions only
+        mode = "synthetic demo data" if p.get("data_mode") == "demo" else f"{p.get('data_mode', 'unknown')} data"
+        print(f"Provenance: {mode}; merged file {d.get('merged_file', '?')}, tables built {str(d.get('built_at', '?'))[:10]}, "
+              f"fingerprint {str(d.get('tables_fingerprint', 'not recorded'))[:12]}; assistant {p.get('agent_version')}, "
+              f"commit {str(p.get('agent_commit', 'unknown'))[:7]}" + (f"; rounds {', '.join(p['rounds'])}" if p.get("rounds") else "")
+              + ".")
     print(f"[{MODEL} · {answer.input_tokens:,} input / {answer.output_tokens:,} output tokens]\n")
 
 

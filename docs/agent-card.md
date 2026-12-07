@@ -36,6 +36,7 @@ By default, Anthropic's Claude through the Anthropic API. The model is set by `W
 - Small cells hidden by the dashboard, the build and the tools; cost cells hidden with whatever would give them back; a hidden cell never left alone next to its total, and no count of hidden cells (provisional rule).
 - Every figure of an answer is looked for in the tool results of the question and flagged when it is not found ([grounding.py](../wfp_agent/grounding.py)). A stated change whose direction word contradicts its two figures, and a percentage or count found only with the other unit, are flagged too; the model is asked once to correct them.
 - The cautions of the tool results are shown under every answer by the server, whatever the model writes.
+- Every answer and every published table shows its provenance: demo or real data, the merged file, the build date and fingerprint of the tables, the assistant's version and commit, the model, the tool and its arguments, and the rounds covered.
 - Charts that would mislead on season are refused by the server.
 - Limits per question (tool rounds, time, rows) and per day ([limits.json](../limits.json)); personal accounts, sessions and a security log ([SECURITY.md](../SECURITY.md)).
 
