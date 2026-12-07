@@ -1,5 +1,6 @@
 """The index of the reference documents (build_document_index.py, wfp_agent/documents.py), on the fixture library of
 demo/make_demo_documents.py: invented text, minimal PDFs written by hand, no real document."""
+import contextlib
 import sqlite3
 import subprocess
 
@@ -18,7 +19,8 @@ def built(tmp_path_factory):
 
 
 def rows(index, sql, *args):
-    with sqlite3.connect(index) as c:
+    # A sqlite3 connection used as a context manager is not closed; close it, or Windows cannot replace the file.
+    with contextlib.closing(sqlite3.connect(index)) as c:
         return c.execute(sql, args).fetchall()
 
 
