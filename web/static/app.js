@@ -119,15 +119,19 @@
     const g = entry.grounding;
     if (!g || (!g.checked && !g.skipped)) return null;
     const skipped = g.skipped ? ` ${g.skipped} not checked (whole numbers up to 12 and years).` : "";
+    const unit = g.unit_unchecked ? ` Unit not checked for ${g.unit_unchecked} (found among values whose unit the tables do not state).` : "";
+    const corrected = g.corrected ? " The answer was rewritten once after the check found a contradiction." : "";
     if (g.ok) {
       const found = g.checked ? `All ${g.checked} figures checked in this answer were found in the tool results.` : "No figure to check in this answer.";
-      return el("p", "grounding ok", found + skipped);
+      return el("p", "grounding ok", found + skipped + unit + corrected);
     }
     const parts = [];
     if ((g.unverified || []).length) parts.push(`Not found in the tool results, check before use: ${g.unverified.join(", ")}.`);
     if ((g.from_question || []).length) parts.push(`Found only in the question, an earlier answer or the instructions, not in this question's tool results: ${g.from_question.join(", ")}.`);
-    const p = el("p", "grounding warn", parts.join(" ") + skipped);
-    p.title = "The assistant must take every figure from its tools. These were not found there, at the precision written.";
+    if ((g.unit_mismatch || []).length) parts.push(`In the tool results only with another unit (a count written as a percentage, or the reverse): ${g.unit_mismatch.join(", ")}.`);
+    (g.direction_mismatch || []).forEach((d) => parts.push(`Direction contradicts the figures: the answer says it ${d.says === "rise" ? "rose" : "fell"}, but they go from ${d.from} to ${d.to} ("${d.sentence}").`));
+    const p = el("p", "grounding warn", parts.join(" ") + skipped + unit + corrected);
+    p.title = "The assistant must take every figure from its tools, and state its changes and units as the tools give them.";
     return p;
   }
 

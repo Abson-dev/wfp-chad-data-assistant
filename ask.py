@@ -34,6 +34,16 @@ def show(answer, sources: bool) -> None:
     if g.get("from_question"):
         print("Found only in the question, an earlier answer or the instructions, not in this question's tool results: "
               + ", ".join(g["from_question"]) + "." + ("" if g["unverified"] else skipped) + "\n")
+    if g.get("unit_mismatch"):
+        print("In the tool results only with another unit (a count written as a percentage, or the reverse): "
+              + ", ".join(g["unit_mismatch"]) + ".\n")
+    for d in g.get("direction_mismatch") or []:
+        print(f"Direction contradicts the figures: the answer says it {'rose' if d['says'] == 'rise' else 'fell'}, but they "
+              f"go from {d['from']} to {d['to']} (\"{d['sentence']}\").\n")
+    if g.get("unit_unchecked"):
+        print(f"Unit not checked for {g['unit_unchecked']} figure(s): found among values whose unit the tables do not state.\n")
+    if g.get("corrected"):
+        print("The answer was rewritten once after the check found a contradiction.\n")
     if g["ok"] and (g["checked"] or skipped):
         print((f"All {g['checked']} figures checked were found in the tool results." if g["checked"] else "No figure to check.")
               + skipped + "\n")

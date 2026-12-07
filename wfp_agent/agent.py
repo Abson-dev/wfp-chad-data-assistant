@@ -36,8 +36,11 @@ class Answer:
     output_tokens: int = 0
     refused: bool = False
     published: dict | None = None
-    # Which figures of the answer were found in the tool results (grounding.check).
-    grounding: dict = field(default_factory=lambda: {"checked": 0, "skipped": 0, "unverified": [], "from_question": [], "ok": True})
+    # Which figures of the answer were found in the tool results, and whether a stated change or a unit contradicts
+    # them (grounding.check). "corrected": the model rewrote its answer once after the check found a mismatch.
+    grounding: dict = field(default_factory=lambda: {"checked": 0, "skipped": 0, "unverified": [], "from_question": [],
+                                                     "unit_mismatch": [], "unit_unchecked": 0, "direction_mismatch": [],
+                                                     "ok": True})
     # What produced the answer: model, effort and the version of the data, for the downloadable trace.
     provenance: dict = field(default_factory=dict)
     tool_outputs: list[str] = field(default_factory=list)
@@ -52,6 +55,10 @@ class Answer:
 
 # The label of a caution carried over from the earlier answer to a follow-up that called no tool.
 EARLIER = "From the earlier answer: "
+# Sent once to the model when the check of its answer finds a stated change or a unit that contradicts the tool results.
+CORRECT = ("The automatic check of your answer found a contradiction with the tool results: {problems} Write your whole "
+           "answer again, with each of these sentences corrected from the tool results above, or the claim removed. "
+           "Call no tool.")
 
 
 def carried_cautions(own: list[str], used_tools: bool, earlier: list[str]) -> list[str]:
@@ -128,7 +135,19 @@ class WfpAgent:
         earlier = [m["content"] for m in self.history if isinstance(m.get("content"), str)]
         checked = Answer("").grounding
         if text and not refused:
-            checked = grounding.check(text, list(tools.OUTPUTS), unchecked=[question, *earlier, SYSTEM])
+            unchecked = [question, *earlier, SYSTEM]
+            checked = grounding.check(text, list(tools.OUTPUTS), unchecked=unchecked)
+            # A stated change or a unit that contradicts the tool results: the model corrects its answer, once, if the
+            # question has a model call and time left. The check shown is that of the answer kept.
+            fix = grounding.problems(checked)
+            left = deadline - time.monotonic()
+            if fix and last.stop_reason == "end_turn" and not timed_out and calls < self.max_iterations and left > 0:
+                calls += 1
+                corrected = self._correct(messages, text, fix, definitions, left, usage)
+                if corrected:
+                    text = corrected
+                    checked = {**grounding.check(text, list(tools.OUTPUTS), unchecked=unchecked), "corrected": True}
+                n_in, n_out = usage["input"] + usage["cache_read"] + usage["cache_write"], usage["output"]
         # Keep only the question and the final answer in the history (append-only).
         self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": text or "(no text)"}]
         published = tools.PUBLISHED[0] if tools.PUBLISHED else results.default_publication(
@@ -137,6 +156,21 @@ class WfpAgent:
             published = {**published, "dashboard": tools.dashboard_link(published["source"]["tool"])}
         return Answer(text, list(tools.TRACE), n_in, n_out, refused, published, checked, provenance(),
                       list(tools.OUTPUTS), self._cautions(), usage)
+
+    def _correct(self, messages: list[dict], text: str, fix: list[str], definitions: list[dict], left: float,
+                 usage: dict) -> str | None:
+        """Ask the model once to correct the sentences the check found wrong. Returns the new answer, or None when the
+        model gives no plain answer (a tool call, an error), in which case the first answer is kept, with its check."""
+        ask = messages + [{"role": "assistant", "content": text},
+                          {"role": "user", "content": CORRECT.format(problems=" ".join(fix))}]
+        try:
+            r = self.provider.complete(SYSTEM, ask, definitions, 16000, left)
+        except Exception:  # the first answer and its check still stand
+            return None
+        for k in usage:
+            usage[k] += r.usage.get(k, 0)
+        new = "\n".join(r.text).strip()
+        return new if r.stop_reason == "end_turn" and new else None
 
     def _cautions(self) -> list[str]:
         """This question's cautions (or the earlier answer's, carried over), remembered for the next question."""

@@ -38,6 +38,8 @@ CASES = {
     # Tools with cautions, then no text at all: the table and the cautions still show.
     "silent": ([[("compare_rounds", {"indicator": "fcs_pb", "round_a": "R09", "round_b": "R10"})]], ""),
     "few": ([[("list_rounds", {})]], "In 2023, 3 regions."),
+    # A stated change whose direction word contradicts its two figures.
+    "direction": ([[("list_rounds", {})]], "It rose from 45.2% to 38.1%."),
     "attack": ([], "<img src=x onerror=\"window.INJECTED=1\"> <script>window.INJECTED=1</script> **plain**"),
 }
 
@@ -206,6 +208,14 @@ def test_an_answer_with_no_text_still_shows_its_table_and_cautions(page):
 def test_the_check_says_how_many_figures_were_not_checked(page):
     turn = ask(page, "few")
     assert turn.locator(".grounding.ok").text_content() == "No figure to check in this answer. 2 not checked (whole numbers up to 12 and years)."
+
+
+def test_the_check_shows_a_direction_that_contradicts_the_figures(page):
+    turn = ask(page, "direction")
+    text = turn.locator(".grounding.warn").text_content()
+    assert "Direction contradicts the figures: the answer says it rose, but they go from 45.2 to 38.1" in text
+    assert "It rose from 45.2% to 38.1%." in text
+    assert not page.problems and not page.outside
 
 
 def test_an_answer_without_cautions_shows_no_caution_box(page):
