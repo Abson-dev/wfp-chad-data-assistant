@@ -26,11 +26,14 @@ def rows(index, sql, *args):
 
 def test_the_build_indexes_pdf_and_text_documents_and_lists_what_it_skips(built):
     _, index, s = built
-    assert s["in_manifest"] == 7 and s["documents"] == 5
+    assert s["in_manifest"] == 9 and s["documents"] == 7
     assert dict(s["skipped"]) == {"fixture-902": "no text layer (scanned images?)", "fixture-903": "file missing"}
     # The PDFs written by hand are read with pypdf, page by page.
     text = " ".join(t for (t,) in rows(index, "SELECT text FROM passages WHERE doc_id = 'wfp-063' AND page = 2"))
     assert "borderline food consumption from 21.5 to 35" in text
+    # The whole text of each page is kept too, to read pages (read_document).
+    (page,) = rows(index, "SELECT text FROM pages WHERE doc_id = 'wfp-063' AND page = 2")[0]
+    assert "from 21.5 to 35" in page and "28 and 42" in page
     status = dict(rows(index, "SELECT doc_id, status FROM documents"))
     assert status["wfp-063"] == "indexed" and status["fixture-902"] == "skipped"
 
@@ -38,7 +41,7 @@ def test_the_build_indexes_pdf_and_text_documents_and_lists_what_it_skips(built)
 def test_the_index_records_its_version(built):
     folder, index, s = built
     info = documents.index_info(index)
-    assert info["documents"] == 5 and info["passages"] == s["passages"] > 0
+    assert info["documents"] == 7 and info["passages"] == s["passages"] > 0
     assert info["manifest_fingerprint"] == documents.manifest_fingerprint(folder / "manifest.csv")
     assert info["built_at"].startswith("20")
     assert documents.index_info(folder / "nothing.sqlite") is None
@@ -113,7 +116,7 @@ def test_the_command_line_builds_the_index(tmp_path, capsys):
     fixture.write_fixture(tmp_path / "lib")
     assert build_document_index.main(["--docs", str(tmp_path / "lib"), "--index", str(tmp_path / "i.sqlite")]) == 0
     out = capsys.readouterr().out
-    assert "5 of 7 documents indexed" in out and "fixture-903: file missing" in out
+    assert "7 of 9 documents indexed" in out and "fixture-903: file missing" in out
     with pytest.raises(SystemExit):
         build_document_index.main(["--docs", str(tmp_path / "none"), "--index", str(tmp_path / "j.sqlite")])
 

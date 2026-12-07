@@ -48,12 +48,11 @@ def test_a_correlation_is_not_causation():
 
 
 def test_quoted_document_text_is_a_caution_even_without_a_stored_table():
-    doc = tools._table("documents.csv")["doc_id"].iloc[0]
-    tools.read_wfp_document.call({"document": doc, "pages": "1"})
-    assert has(tools.question_cautions(), "quoted from WFP's published documents")
+    tools.read_document.call({"document": "wfp-063", "pages": "2"})
+    assert has(tools.question_cautions(), "quoted from the reference documents")
     tools.begin_question()
-    rid = tools.search_wfp_documents.call({"query": "cost"}).split()[1]
-    assert has(tools.RESULTS[rid]["cautions"], "quoted from WFP's published documents")
+    tools.search_documents.call({"query": "discount rate"})
+    assert has(tools.question_cautions(), "quoted from the reference documents")
 
 
 def test_a_refused_call_adds_no_caution():

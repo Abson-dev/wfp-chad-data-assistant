@@ -89,10 +89,10 @@
   </div>
   <template id="how-it-works">
     <h2>How it works</h2>
-    <p>The assistant answers from the <strong>aggregate tables of the dashboard</strong> of the merging repository, built from <span data-fill="merged_file">the merged file</span>, and from the text of <strong>WFP's published documents on resilience</strong> (evaluations, country plans, the Sahel programme's cost-benefit analyses). It never sees a household record.</p>
+    <p>The assistant answers from the <strong>aggregate tables of the dashboard</strong> of the merging repository, built from <span data-fill="merged_file">the merged file</span>, and from a library of <strong>public reference documents</strong> (indicator guidance, the Cadre Harmonisé, FEWS NET, and WFP's own evaluations, country plans and the Sahel programme's cost-benefit analyses). It never sees a household record.</p>
     <ol class="how-steps">
       <li><strong>You ask</strong>, in English or French.</li>
-      <li><strong>The model chooses tools</strong>: read-only functions over the tables (indicators, regions, merge steps, variables, checks, data issues, costs) and a search of WFP's documents. They compute the changes, gaps and rankings, so the model does no arithmetic.</li>
+      <li><strong>The model chooses tools</strong>: read-only functions over the tables (indicators, regions, merge steps, variables, checks, data issues, costs) and a search of the reference documents. They compute the changes, gaps and rankings, so the model does no arithmetic.</li>
       <li><strong>The model writes the answer</strong> from what the tools returned, under instructions that forbid inventing numbers or causes the tables do not measure.</li>
       <li><strong>The server checks every figure</strong> of the answer against the tool results of the question: green when all are found, orange with the list of those not found or found only in the question, an earlier answer or the instructions. Whole numbers up to 12 and years are counted as not checked.</li>
       <li><strong>The server lists the cautions</strong> of every tool result under the answer (different seasons, hidden small cells, known defects, quoted documents...), whatever the model wrote.</li>
