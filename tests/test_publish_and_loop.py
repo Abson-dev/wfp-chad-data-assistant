@@ -171,6 +171,40 @@ def test_the_instructions_name_every_merge_tool_and_cover_the_cautions():
         assert caution in SYSTEM
 
 
+def test_the_instructions_state_the_answer_rules():
+    for rule in ("population, place, period and unit", "no confidence interval", "no cause read into a descriptive table",
+                 "no recommendation", "name what is missing", "never approximate", "fix the sentence from the tool results",
+                 "remove the claim", "the answer first", "then the caveats"):
+        assert rule in SYSTEM, rule
+
+
+def test_no_stale_count_or_version_of_the_merged_file():
+    """The counts of the merged file change with each version: the instructions and the README send to the tools
+    instead of quoting them, and name the same version."""
+    import re
+
+    readme = (tools.AGENT_DIR / "README.md").read_text(encoding="utf-8")
+    count = re.compile(r"\d{1,3}[, ]\d{3} households|\d{3} columns")
+    first = SYSTEM.splitlines()[0]
+    assert "get_merge_status" in first and not count.search(first)
+    assert not count.search(SYSTEM.split("## The costs per household")[1].split(". ")[0])
+    assert not count.search(readme.split("## ")[0]) and "17,255 households" not in readme
+    version = re.search(r"These notes follow the merged file (v\d+)", SYSTEM)[1]
+    assert re.search(r"merged file (v\d+) for version", readme)[1] == version
+    skill = (tools.AGENT_DIR / "skill" / "SKILL.md").read_text(encoding="utf-8")
+    assert not count.search(skill)
+
+
+def test_the_documents_give_the_number_of_eval_questions():
+    import re
+
+    n = len(pd.read_csv(tools.AGENT_DIR / "evals" / "questions.csv"))
+    docs = {"README.md": r"`evals/run_evals.py` \| (\d+) questions", "evals/README.md": r"`questions.csv` \| (\d+) reference",
+            "docs/agent-card.md": r"\): (\d+) reference questions"}
+    for name, pattern in docs.items():
+        assert int(re.search(pattern, (tools.AGENT_DIR / name).read_text(encoding="utf-8"))[1]) == n, name
+
+
 # ---- Evals: the grading itself -------------------------------------------------------------------------------
 
 def test_grade_finds_the_value_within_tolerance():

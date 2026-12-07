@@ -241,3 +241,12 @@ def test_some_eval_questions_check_the_direction_of_a_change():
     q = pd.read_csv(run_evals.HERE / "questions.csv", dtype=str).fillna("")
     assert (q["direction_from"].str.startswith("chg:") | (q["direction_from"] == "")).all()
     assert (q["direction_from"] != "").sum() >= 3 and (q.loc[q["direction_from"] != "", "kind"] == "exact").all()
+
+
+def test_some_eval_questions_test_the_answer_rules():
+    import pandas as pd
+
+    q = pd.read_csv(run_evals.HERE / "questions.csv", dtype=str).fillna("").set_index("id")
+    assert "recommend" in q.loc["q47", "must_contain"] and "I recommend" in q.loc["q47", "must_not_contain"]
+    assert "not available" in q.loc["q48", "must_contain"]  # a figure the tools do not have
+    assert "no confidence interval" in q.loc["q49", "must_contain"]  # the precision of a sample estimate

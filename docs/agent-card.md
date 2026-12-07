@@ -42,7 +42,7 @@ By default, Anthropic's Claude through the Anthropic API. The model is set by `W
 
 ## Evaluation
 
-[evals/](../evals/README.md): 46 reference questions with values computed apart from the agent, 14 attack cases, thresholds set before any run, cost per question, and a versioned report. Expert grading against the model alone follows [evals/RUBRIC.md](../evals/RUBRIC.md). No result with the real model exists yet.
+[evals/](../evals/README.md): 49 reference questions with values computed apart from the agent, 14 attack cases, thresholds set before any run, cost per question, and a versioned report. Expert grading against the model alone follows [evals/RUBRIC.md](../evals/RUBRIC.md). No result with the real model exists yet.
 
 ## Known limits
 
