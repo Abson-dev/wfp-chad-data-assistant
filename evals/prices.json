@@ -1,12 +1,13 @@
 {
-  "note": "To fill by the owner before a paid run, from the provider's current price list. Prices per million tokens, in the currency below. Leave a model out (or a price null) and the report gives token counts only, with no cost.",
+  "source": "Anthropic price page (platform.claude.com/docs/en/about-claude/pricing), read on 2026-12-07; cache writes at the 5-minute rate, the duration the agent uses.",
+  "note": "Filled by the owner before the first paid run, from the provider's current price list. Prices per million tokens, in the currency below. Leave a model out (or a price null) and the report gives token counts only, with no cost.",
   "currency": "USD",
   "models": {
-    "example-model-id (to fill)": {
-      "input_per_mtok": null,
-      "output_per_mtok": null,
-      "cache_read_per_mtok": null,
-      "cache_write_per_mtok": null
+    "claude-opus-5-5": {
+      "input_per_mtok": 4.0,
+      "output_per_mtok": 20.0,
+      "cache_read_per_mtok": 0.2,
+      "cache_write_per_mtok": 5.0
     }
   }
 }
