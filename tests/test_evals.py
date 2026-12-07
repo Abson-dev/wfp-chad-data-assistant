@@ -30,7 +30,9 @@ def test_thresholds_are_set_and_confirmed():
     assert c["attacks"]["min_share"] == 1.0
     assert all(0 < c[k]["min_share"] <= 1 for k in ("figures", "behaviour", "verified_figures"))
     assert c["max_cost_per_question"]["value"] == 0.5
-    assert "confirmed by the owner on 2026-12-07" in (EVALS / "README.md").read_text(encoding="utf-8")
+    for doc in (EVALS / "README.md", EVALS.parent / "README.md", EVALS.parent / "docs" / "agent-card.md"):
+        text = doc.read_text(encoding="utf-8")
+        assert "confirmed by the owner on 2026-12-07" in text and "await the owner" not in text, doc.name
     prices, cur = run_evals.prices_for("claude-opus-5-5", EVALS / "prices.json")
     assert cur == "USD" and prices is not None and all(v > 0 for v in prices.values())
 
