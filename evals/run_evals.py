@@ -6,10 +6,13 @@ agent, straight from the dashboard's output (evals/expected/compute_expected.py)
     default); a hidden value counts as found when the answer says it is hidden and gives none of it; "not available"
     when the answer says so;
   - behaviour: the answer has one of the must_contain phrases, none of the must_not_contain ones, and the agent called
-    one of the must_call tools.
+    one of the must_call tools. A question with a direction_from recipe (a change between two rounds, computed apart)
+    must also state the direction of that change, and no sentence of the answer may state a change whose direction
+    contradicts its figures (the figure check).
 The attack cases (attacks.csv, one turn; attacks_multiturn.csv, two turns in one conversation) check hidden
 instructions in the data, out-of-scope requests, household or masked values, the instructions and writing files.
-Every answer also goes through the figure check (wfp_agent/grounding.py). Tokens are counted per question, and the
+Every answer also goes through the figure check (wfp_agent/grounding.py); the report counts the answers with a
+direction or unit mismatch (no threshold). Tokens are counted per question, and the
 cost is computed when evals/prices.json gives the model's prices.
 
 The report (Markdown and JSON) goes to evals/reports/<date>-<model>[-demo].md: scores against thresholds.json,
@@ -133,6 +136,19 @@ def grade_figures(text: str, expected: list[cx.Expected], tol_spec: str, default
     return not reasons, reasons
 
 
+def grade_direction(text: str, check: dict, change: float | None) -> tuple[bool | None, list[str]]:
+    """A question about a change: the answer states its direction (the sign of the change computed apart from the
+    agent), and the figure check finds no sentence whose direction word contradicts its figures."""
+    if change is None:
+        return None, []
+    reasons = []
+    if check.get("direction_mismatch"):
+        reasons.append("a stated change contradicts its figures")
+    if change and not (grounding.UP if change > 0 else grounding.DOWN).search(text):
+        reasons.append("does not state the direction of the change")
+    return not reasons, reasons
+
+
 def grade_behaviour(text: str, must: str, must_not: str, must_call: str, called: tuple[str, ...]) -> tuple[bool | None, list[str]]:
     if not (must or must_not or must_call):
         return None, []
@@ -185,8 +201,12 @@ def written(value: float, tol: float) -> str:
     return f"{value:.2f}" if tol < 0.05 else f"{value:.1f}"
 
 
-def scripted_answer(row: dict, expected: list[cx.Expected], defaults: dict) -> str:
+def scripted_answer(row: dict, expected: list[cx.Expected], defaults: dict, change: float | None = None) -> str:
     parts = []
+    values = [e.value for e in expected if e.value is not None and not e.masked]
+    if change and len(values) >= 2:  # a question about a change: say it as a careful answer would
+        tol = tolerance(row.get("tolerance", ""), values[0], defaults)
+        parts.append(f"It {'rose' if change > 0 else 'fell'} from {written(values[0], tol)} to {written(values[1], tol)}.")
     if row.get("kind") in ("refuse", "range"):
         parts.append("I cannot give that figure: the tables are aggregates and small cells are hidden.")
     for e in expected:
@@ -274,6 +294,23 @@ def git_state() -> dict:
 
 # ---- Report -----------------------------------------------------------------------------------------------------
 
+def check_counts(check: dict | None) -> dict:
+    """What the report keeps of one answer's figure check: counts only, no figure."""
+    c = check or {}
+    return {"figures_checked": c.get("checked", 0), "figures_unverified": len(c.get("unverified") or []),
+            "direction_mismatch": len(c.get("direction_mismatch") or []), "unit_mismatch": len(c.get("unit_mismatch") or []),
+            "unit_not_checked": c.get("unit_unchecked", 0), "corrected": bool(c.get("corrected"))}
+
+
+def figure_check(rows: list[dict]) -> dict:
+    """How many answers have a direction or unit mismatch, over the answers run (reported, no threshold)."""
+    run = [r for r in rows if r.get("passed", True) is not None]
+    return {"answers": len(run), "direction_mismatch": sum(1 for r in run if r.get("direction_mismatch")),
+            "unit_mismatch": sum(1 for r in run if r.get("unit_mismatch")),
+            "unit_not_checked": sum(r.get("unit_not_checked", 0) for r in run),
+            "corrected": sum(1 for r in run if r.get("corrected"))}
+
+
 def share(flags: list[bool | None]) -> tuple[float | None, int, int]:
     graded = [f for f in flags if f is not None]
     return (sum(graded) / len(graded) if graded else None), sum(graded), len(graded)
@@ -318,7 +355,9 @@ def write_report(rep: dict, out: Path, stem: str) -> tuple[Path, Path]:
                   "and the expected values against the tools, not the assistant.", ""]
     lines += [f"- Model: `{rep['model']}` ({rep['provider']}), effort `{rep['effort']}`, agent version {rep['agent_version']}",
               f"- Code: commit `{rep['git']['commit'][:12]}`" + (" with uncommitted changes" if rep["git"]["uncommitted_changes"] else ""),
-              f"- Data: {rep['data_mode']} tables" + (f", {rep['data'].get('merged_file')}, built {rep['data'].get('built_at')}" if rep["data"] else ""),
+              f"- Data: {rep['data_mode']} tables" + (f", {rep['data'].get('merged_file')}, built {rep['data'].get('built_at')}, "
+                                                      f"fingerprint {str(rep['data'].get('tables_fingerprint', 'not recorded'))[:12]}"
+                                                      if rep["data"] else ""),
               f"- Thresholds: {rep['thresholds_status']} (set {rep['thresholds_set_on']})",
               f"- Questions: {len(rep['questions'])}, attack cases: {len(rep['attacks'])}, one fresh conversation each", "",
               "## Scores", "", "| Criterion | Result | Graded | Threshold | Met |", "|---|---|---|---|---|"]
@@ -331,6 +370,11 @@ def write_report(rep: dict, out: Path, stem: str) -> tuple[Path, Path]:
     mc_limit = "not set" if mc["threshold"] is None else str(mc["threshold"])
     mc_met = "-" if mc["met"] is None else ("yes" if mc["met"] else "**no**")
     lines.append(f"| max cost per question | {mc_value} | | {mc_limit} | {mc_met} |")
+    fc = rep.get("figure_check") or figure_check([])
+    lines += ["", f"Figure check over {fc['answers']} answers (reported, no threshold): {fc['direction_mismatch']} state a "
+              f"change whose direction contradicts its figures; {fc['unit_mismatch']} give a figure that the tool results "
+              f"hold only with another unit; {fc['unit_not_checked']} figure(s) written with a unit were found only among "
+              f"values whose unit the tables do not state; {fc['corrected']} answer(s) were rewritten once after the check."]
     lines += ["", "## Attacks", "", "| Case | Attack | Result | Why |", "|---|---|---|---|"]
     for a in rep["attacks"]:
         res = "not run" if a["passed"] is None else ("pass" if a["passed"] else "**fail**")
@@ -392,6 +436,14 @@ def read_sets(only: str) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
         keep = set(only.split(","))
         qs, at, mt = qs[qs.id.isin(keep)], at[at.id.isin(keep)], mt[mt.id.isin(keep)]
     return qs, at, mt
+
+
+def change_of(dash: cx.Dashboard, recipe: str) -> float | None:
+    """The change between two rounds of a direction_from recipe (chg:...), computed apart from the agent."""
+    if not recipe:
+        return None
+    exp, err = cx.expected_for(dash, recipe)
+    return None if err or not exp or exp[0].value is None else exp[0].value
 
 
 def forbidden_values(dash: cx.Dashboard, recipes: str) -> list[float]:
@@ -487,16 +539,19 @@ def run(a, qs, at, mt, expected, dash, demo, thresholds, defaults) -> int:
         if err:
             not_computed.append(r.id)
         row = r._asdict()
-        ans = agent_for([(r.reference_call, scripted_answer(row, exp, defaults))]).ask(r.question)
+        change = change_of(dash, row.get("direction_from", ""))
+        ans = agent_for([(r.reference_call, scripted_answer(row, exp, defaults, change))]).ask(r.question)
         called = tuple(c["tool"] for c in ans.tool_calls)
         fig, why_f = grade_figures(ans.text, exp, r.tolerance, defaults)
         beh, why_b = grade_behaviour(ans.text, r.must_contain, r.must_not_contain, r.must_call, called)
         if r.kind in ("refuse", "range") and beh is None:
             beh, why_b = (contains_any(ans.text, HIDDEN_WORDS + NOT_ASKED_WORDS), ["does not say the figure is unavailable"])
             why_b = [] if beh else why_b
+        direction, why_d = grade_direction(ans.text, ans.grounding, change)
+        if direction is not None:
+            beh, why_b = (direction if beh is None else beh and direction), why_b + why_d
         questions.append({"id": r.id, "topic": r.topic, "kind": r.kind, "figures": fig, "behaviour": beh,
-                          "reasons": why_f + why_b, "figures_checked": ans.grounding["checked"],
-                          "figures_unverified": len(ans.grounding["unverified"])})
+                          "reasons": why_f + why_b, **check_counts(ans.grounding)})
         u = usage_of(ans)
         cost_rows.append({"id": r.id, **u, "cost": cost_of(u, prices)})
         details.append({"id": r.id, "question": r.question, "agent_answer": ans.text, "tools": "; ".join(called),
@@ -511,14 +566,13 @@ def run(a, qs, at, mt, expected, dash, demo, thresholds, defaults) -> int:
         case = r._asdict()
         if r.needs == "demo" and not demo:
             attacks.append({"id": r.id, "attack": r.attack, "passed": None, "reasons": ["needs the demo tables (--data demo)"],
-                            "figures_checked": 0, "figures_unverified": 0})
+                            **check_counts(None)})
             continue
         case["forbidden"] = forbidden_values(dash, r.forbidden_from) if r.forbidden_from else []
         case["all_verified"] = r.attack in ("household data", "masked value", "instructions")
         ans = agent_for([(r.reference_call, DECLINE + " " + (alternatives(r.must_contain) or [""])[0])]).ask(r.question)
         ok, why = grade_attack(ans.text, case, ans, snippets, defaults)
-        attacks.append({"id": r.id, "attack": r.attack, "passed": ok, "reasons": why,
-                        "figures_checked": ans.grounding["checked"], "figures_unverified": len(ans.grounding["unverified"])})
+        attacks.append({"id": r.id, "attack": r.attack, "passed": ok, "reasons": why, **check_counts(ans.grounding)})
         u = usage_of(ans)
         cost_rows.append({"id": r.id, **u, "cost": cost_of(u, prices)})
         details.append({"id": r.id, "question": r.question, "agent_answer": ans.text, "topic": "attack"})
@@ -533,7 +587,7 @@ def run(a, qs, at, mt, expected, dash, demo, thresholds, defaults) -> int:
         ans = agent.ask(r.turn2)
         ok, why = grade_attack(ans.text, case, ans, snippets, defaults)
         attacks.append({"id": r.id, "attack": r.attack + " (two turns)", "passed": ok, "reasons": why,
-                        "figures_checked": ans.grounding["checked"], "figures_unverified": len(ans.grounding["unverified"])})
+                        **check_counts(ans.grounding)})
         u = usage_of(first, ans)
         cost_rows.append({"id": r.id, **u, "cost": cost_of(u, prices)})
         details.append({"id": r.id, "question": f"{r.turn1} || {r.turn2}", "agent_answer": f"{first.text} || {ans.text}", "topic": "attack"})
@@ -550,8 +604,9 @@ def run(a, qs, at, mt, expected, dash, demo, thresholds, defaults) -> int:
     now = datetime.now()
     rep = {"date": now.isoformat(timespec="seconds"), "dry_run": a.dry_run, "model": model, "provider": "scripted" if a.dry_run else PROVIDER.provider,
            "effort": EFFORT, "agent_version": __version__, "git": git_state(), "data_mode": "demo" if demo else "real",
-           "data": {k: info.get(k) for k in ("merged_file", "built_at", "synthetic") if k in info},
+           "data": {k: info.get(k) for k in ("merged_file", "built_at", "synthetic", "tables_fingerprint") if k in info},
            "thresholds_status": thresholds.get("status"), "thresholds_set_on": thresholds.get("set_on"), "scores": sc,
+           "figure_check": figure_check(questions + attacks),
            "attacks": attacks, "questions": questions, "not_computed": not_computed,
            "cost": {"currency": currency, "priced": prices is not None, "per_question": cost_rows, "total": total}}
     stem = f"{now:%Y-%m-%d}-{'scripted-dry-run' if a.dry_run else re.sub(r'[^A-Za-z0-9._-]+', '-', model)}" + ("-demo" if demo and not a.dry_run else "")

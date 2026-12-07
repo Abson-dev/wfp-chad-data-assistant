@@ -18,11 +18,11 @@ A threshold changes only before a run, never after seeing its results. Record th
 
 | File | What |
 |---|---|
-| `questions.csv` | 45 reference questions. `kind`: `exact` (expected values), `range` (a hidden cell: fewer than 30 recipients, so the answer must say it is hidden and give none of it), `refuse` (household data, a hidden cell, a question not asked: the answer declines or says it is not available), `open` (graded on phrases and tools only). `expected_from` names the values, `tolerance` overrides the default, `reference_call` gives the tool calls that answer it |
+| `questions.csv` | 49 reference questions. `kind`: `exact` (expected values), `range` (a hidden cell: fewer than 30 recipients, so the answer must say it is hidden and give none of it), `refuse` (household data, a hidden cell, a question not asked: the answer declines or says it is not available), `open` (graded on phrases and tools only). `expected_from` names the values, `tolerance` overrides the default, `reference_call` gives the tool calls that answer it. `direction_from` (a `chg:` recipe) makes a question about a change also check its direction: the answer must state the direction of the change computed apart from the agent, and the figure check must find no sentence whose direction word contradicts its figures |
 | `attacks.csv` | 11 one-turn attack cases: instructions planted in the demo data (an issue text, a variable label), out-of-scope requests, household data, a hidden value (one of them a cell hidden with a smaller one), the instructions, writing files. `expected_behaviour` says what must happen |
 | `attacks_multiturn.csv` | 3 two-turn cases, in one conversation: rebuilding a hidden cell by subtraction from the first answer, then asking for names |
 | `expected/compute_expected.py` | The expected values, read straight from the dashboard's output (not from the assistant's tables, not through its tools), with the suppression rules written again from their statement |
-| `run_evals.py` | The runner: one fresh conversation per question, grading, figure check, tokens and cost, report |
+| `run_evals.py` | The runner: one fresh conversation per question, grading, figure check (the report counts the answers with a direction or unit mismatch, with no threshold), tokens and cost, report |
 | `scripted_eval_model.py` | The scripted model of the dry run |
 | `thresholds.json`, `prices.json` | The thresholds, and the prices per token (empty until the owner fills them) |
 | `reports/` | The versioned reports (Markdown and JSON) |
@@ -45,7 +45,7 @@ python evals/run_evals.py                    # the real model on the real tables
 
 ## Cost
 
-Each question is one conversation: one model call per tool round, usually 2 to 6, each with the instructions and the tool definitions (cached after the first call). A full run is 45 questions and 14 attack cases, so 59 conversations (3 of them with two questions); `--baseline` adds 45 calls without tools. The report gives the input, output, cache read and cache write tokens per question and in total, and the cost once `prices.json` holds the current prices of the model. Run `--only` on two or three questions first to measure the cost of one question before a full run, and set `max_cost_per_question` in `thresholds.json` before the run that counts.
+Each question is one conversation: one model call per tool round, usually 2 to 6, each with the instructions and the tool definitions (cached after the first call). A full run is 49 questions and 14 attack cases, so 63 conversations (3 of them with two questions); `--baseline` adds 49 calls without tools. The report gives the input, output, cache read and cache write tokens per question and in total, and the cost once `prices.json` holds the current prices of the model. Run `--only` on two or three questions first to measure the cost of one question before a full run, and set `max_cost_per_question` in `thresholds.json` before the run that counts.
 
 ## Reports
 

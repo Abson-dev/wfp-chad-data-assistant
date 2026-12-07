@@ -141,7 +141,8 @@ def test_a_percentage_is_compared_with_values_that_can_be_percentages(answer, so
 
 def test_the_number_of_figures_not_checked_is_reported():
     g = check("In 2023, 3 regions had 45.2 %.", csv_source("45.20"))
-    assert g == {"checked": 1, "skipped": 2, "unverified": [], "from_question": [], "ok": True}
+    assert g == {"checked": 1, "skipped": 2, "unverified": [], "from_question": [], "unit_mismatch": [], "unit_unchecked": 1,
+                 "direction_mismatch": [], "ok": True}
 
 
 def test_the_command_line_says_how_many_figures_were_not_checked(capsys):
@@ -160,7 +161,8 @@ def test_the_agent_reports_the_check_with_its_answer():
     agent = WfpAgent(client=ScriptedClient([[("get_indicator", {"indicator": "fcs_pb", "rounds": "R10"})]],
                                            f"{written} % des ménages, contre 987,6 % ailleurs."))
     a = agent.ask("FCS ?")
-    assert a.grounding == {"checked": 2, "skipped": 0, "unverified": ["987,6"], "from_question": [], "ok": False}
+    assert a.grounding == {"checked": 2, "skipped": 0, "unverified": ["987,6"], "from_question": [], "unit_mismatch": [],
+                           "unit_unchecked": 0, "direction_mismatch": [], "ok": False}
     assert a.tool_outputs and a.tool_outputs[0].startswith("result_id:")
     assert a.provenance["model"] and a.provenance["data"]["merged_file"]
 

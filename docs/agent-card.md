@@ -34,18 +34,19 @@ By default, Anthropic's Claude through the Anthropic API. The model is set by `W
 
 - Read-only tools over aggregate tables; the model writes no code that runs and cannot change a file.
 - Small cells hidden by the dashboard, the build and the tools; cost cells hidden with whatever would give them back; a hidden cell never left alone next to its total, and no count of hidden cells (provisional rule).
-- Every figure of an answer is looked for in the tool results of the question and flagged when it is not found ([grounding.py](../wfp_agent/grounding.py)).
+- Every figure of an answer is looked for in the tool results of the question and flagged when it is not found ([grounding.py](../wfp_agent/grounding.py)). A stated change whose direction word contradicts its two figures, and a percentage or count found only with the other unit, are flagged too; the model is asked once to correct them.
 - The cautions of the tool results are shown under every answer by the server, whatever the model writes.
+- Every answer and every published table shows its provenance: demo or real data, the merged file, the build date and fingerprint of the tables, the assistant's version and commit, the model, the tool and its arguments, and the rounds covered.
 - Charts that would mislead on season are refused by the server.
 - Limits per question (tool rounds, time, rows) and per day ([limits.json](../limits.json)); personal accounts, sessions and a security log ([SECURITY.md](../SECURITY.md)).
 
 ## Evaluation
 
-[evals/](../evals/README.md): 45 reference questions with values computed apart from the agent, 14 attack cases, thresholds set before any run, cost per question, and a versioned report. Expert grading against the model alone follows [evals/RUBRIC.md](../evals/RUBRIC.md). No result with the real model exists yet.
+[evals/](../evals/README.md): 49 reference questions with values computed apart from the agent, 14 attack cases, thresholds set before any run, cost per question, and a versioned report. Expert grading against the model alone follows [evals/RUBRIC.md](../evals/RUBRIC.md). No result with the real model exists yet.
 
 ## Known limits
 
 - The quality of the model's answers is not measured yet.
 - Text in the data (question and value labels, issue notes) reaches the model as data; the attack cases test planted instructions on invented data only.
-- The figure check finds a number, not its right use, and skips small whole numbers and years.
+- The figure check finds a number, not its right use, and skips small whole numbers and years. Its direction and unit checks are conservative: a change written in another form, a relative change ("by 3 points") and a source value of unknown unit are not checked.
 - Unweighted figures over the households surveyed; no panel; regions only.

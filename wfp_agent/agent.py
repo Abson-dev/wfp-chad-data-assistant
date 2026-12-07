@@ -6,7 +6,10 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
+
+import pandas as pd
 
 from . import __version__, grounding, llm, results, tools
 
@@ -36,9 +39,13 @@ class Answer:
     output_tokens: int = 0
     refused: bool = False
     published: dict | None = None
-    # Which figures of the answer were found in the tool results (grounding.check).
-    grounding: dict = field(default_factory=lambda: {"checked": 0, "skipped": 0, "unverified": [], "from_question": [], "ok": True})
-    # What produced the answer: model, effort and the version of the data, for the downloadable trace.
+    # Which figures of the answer were found in the tool results, and whether a stated change or a unit contradicts
+    # them (grounding.check). "corrected": the model rewrote its answer once after the check found a mismatch.
+    grounding: dict = field(default_factory=lambda: {"checked": 0, "skipped": 0, "unverified": [], "from_question": [],
+                                                     "unit_mismatch": [], "unit_unchecked": 0, "direction_mismatch": [],
+                                                     "ok": True})
+    # What produced the answer (provenance()): model, assistant version and commit, data version and fingerprint, demo
+    # or real data, rounds and periods covered. Shown under the answer and kept in the trace.
     provenance: dict = field(default_factory=dict)
     tool_outputs: list[str] = field(default_factory=list)
     # The cautions of all of this question's tool results (tools.question_cautions), shown under the answer by the
@@ -52,6 +59,10 @@ class Answer:
 
 # The label of a caution carried over from the earlier answer to a follow-up that called no tool.
 EARLIER = "From the earlier answer: "
+# Sent once to the model when the check of its answer finds a stated change or a unit that contradicts the tool results.
+CORRECT = ("The automatic check of your answer found a contradiction with the tool results: {problems} Write your whole "
+           "answer again, with each of these sentences corrected from the tool results above, or the claim removed. "
+           "Call no tool.")
 
 
 def carried_cautions(own: list[str], used_tools: bool, earlier: list[str]) -> list[str]:
@@ -128,15 +139,41 @@ class WfpAgent:
         earlier = [m["content"] for m in self.history if isinstance(m.get("content"), str)]
         checked = Answer("").grounding
         if text and not refused:
-            checked = grounding.check(text, list(tools.OUTPUTS), unchecked=[question, *earlier, SYSTEM])
+            unchecked = [question, *earlier, SYSTEM]
+            checked = grounding.check(text, list(tools.OUTPUTS), unchecked=unchecked)
+            # A stated change or a unit that contradicts the tool results: the model corrects its answer, once, if the
+            # question has a model call and time left. The check shown is that of the answer kept.
+            fix = grounding.problems(checked)
+            left = deadline - time.monotonic()
+            if fix and last.stop_reason == "end_turn" and not timed_out and calls < self.max_iterations and left > 0:
+                calls += 1
+                corrected = self._correct(messages, text, fix, definitions, left, usage)
+                if corrected:
+                    text = corrected
+                    checked = {**grounding.check(text, list(tools.OUTPUTS), unchecked=unchecked), "corrected": True}
+                n_in, n_out = usage["input"] + usage["cache_read"] + usage["cache_write"], usage["output"]
         # Keep only the question and the final answer in the history (append-only).
         self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": text or "(no text)"}]
         published = tools.PUBLISHED[0] if tools.PUBLISHED else results.default_publication(
             tools.RESULTS, tools._table("rounds.csv")["round"].tolist(), tools.LIMITS)
-        if published:
-            published = {**published, "dashboard": tools.dashboard_link(published["source"]["tool"])}
-        return Answer(text, list(tools.TRACE), n_in, n_out, refused, published, checked, provenance(),
+        prov = provenance(tools.RESULTS)
+        return Answer(text, list(tools.TRACE), n_in, n_out, refused, with_provenance(published, prov), checked, prov,
                       list(tools.OUTPUTS), self._cautions(), usage)
+
+    def _correct(self, messages: list[dict], text: str, fix: list[str], definitions: list[dict], left: float,
+                 usage: dict) -> str | None:
+        """Ask the model once to correct the sentences the check found wrong. Returns the new answer, or None when the
+        model gives no plain answer (a tool call, an error), in which case the first answer is kept, with its check."""
+        ask = messages + [{"role": "assistant", "content": text},
+                          {"role": "user", "content": CORRECT.format(problems=" ".join(fix))}]
+        try:
+            r = self.provider.complete(SYSTEM, ask, definitions, 16000, left)
+        except Exception:  # the first answer and its check still stand
+            return None
+        for k in usage:
+            usage[k] += r.usage.get(k, 0)
+        new = "\n".join(r.text).strip()
+        return new if r.stop_reason == "end_turn" and new else None
 
     def _cautions(self) -> list[str]:
         """This question's cautions (or the earlier answer's, carried over), remembered for the next question."""
@@ -149,15 +186,88 @@ class WfpAgent:
         self.earlier_cautions = []
 
 
-def provenance() -> dict:
-    """The model and the data behind an answer, so that a reader can see what produced it and rebuild it."""
+@cache
+def agent_commit() -> str:
+    """The git commit of the assistant's code: WFP_AGENT_COMMIT when set (an install without .git), else read from
+    .git (no subprocess), else "unknown"."""
+    if env := os.environ.get("WFP_AGENT_COMMIT", "").strip():
+        return env[:40]
+    git = tools.AGENT_DIR / ".git"
+    try:
+        if git.is_file():  # a worktree: "gitdir: <path>"
+            git = Path(git.read_text(encoding="utf-8").split(":", 1)[1].strip())
+        head = (git / "HEAD").read_text(encoding="utf-8").strip()
+        if not head.startswith("ref:"):
+            return head[:40]
+        ref = head[4:].strip()
+        common = (git / (git / "commondir").read_text(encoding="utf-8").strip()).resolve() if (git / "commondir").exists() else git
+        for folder in (git, common):
+            if (folder / ref).is_file():
+                return (folder / ref).read_text(encoding="utf-8").strip()[:40]
+        packed = common / "packed-refs"
+        for line in packed.read_text(encoding="utf-8").splitlines() if packed.is_file() else []:
+            if line.endswith(" " + ref):
+                return line.split()[0][:40]
+    except (OSError, IndexError):
+        pass
+    return "unknown"
+
+
+# The arguments of a tool call that name rounds.
+ROUND_ARGS = ("round_id", "round_a", "round_b", "rounds")
+
+
+def coverage(tables: list[tuple[pd.DataFrame, dict]]) -> dict:
+    """The rounds (id and label, in survey order) and the years or periods that tables cover, from their round_id,
+    year and period columns and the round arguments of their tool calls. Names and dates only, never a value."""
+    ids, periods = set(), set()
+    for df, args in tables:
+        if "round_id" in df.columns:
+            ids.update(df["round_id"].dropna().astype(str))
+        for k in ROUND_ARGS:
+            if args.get(k):
+                ids.update(tools._round_ids(str(args[k])))
+        for col in ("year", "period"):
+            if col in df.columns:
+                periods.update(df[col].dropna().astype(str))
+    try:
+        rounds = tools._table("rounds.csv")
+    except FileNotFoundError:
+        return {"rounds": sorted(ids), "periods": sorted(periods)[:12]}
+    named = [f"{rid} ({label})" for rid, label in zip(rounds["round_id"], rounds["round"], strict=True) if rid in ids]
+    return {"rounds": named, "periods": sorted(periods)[:12]}
+
+
+def provenance(stored: dict | None = None) -> dict:
+    """What produced an answer, so that a reader can see it and rebuild it: the model, the assistant's version and
+    commit, the data (merged file, build date, fingerprint of the tables), demo or real data, and the rounds and
+    periods of the question's tables (stored: tools.RESULTS). Names, dates, hashes and versions only."""
     try:
         info = tools.build_info()
     except FileNotFoundError:
         info = {}
-    keep = ("merged_file", "built_at", "dashboard_run", "synthetic", "households", "columns")
-    return {"model": MODEL, "provider": PROVIDER.provider, "effort": EFFORT, "agent_version": __version__,
-            "data": {k: info[k] for k in keep if k in info}}
+    keep = ("merged_file", "built_at", "dashboard_run", "synthetic", "tables_fingerprint")
+    out = {"model": MODEL, "provider": PROVIDER.provider, "effort": EFFORT, "agent_version": __version__,
+           "agent_commit": agent_commit(), "data_mode": "demo" if info.get("synthetic") else "real" if info else "none",
+           "data": {k: info[k] for k in keep if k in info}}
+    if stored is not None:
+        out.update(coverage([(s["rows"], s.get("args") or {}) for s in stored.values()]))
+    return out
+
+
+def with_provenance(published: dict | None, answer_provenance: dict) -> dict | None:
+    """A published table or chart with its dashboard link and its own provenance: the tool and its arguments, the
+    rounds and periods of its rows, the cautions of its tool result (coverage notes), and the versions of the answer."""
+    if not published:
+        return published
+    source = published["source"]
+    stored = tools.RESULTS.get(published.get("result_id", ""), {})
+    keep = ("model", "agent_version", "agent_commit", "data_mode", "data")
+    return {**published, "dashboard": tools.dashboard_link(source["tool"]),
+            "provenance": {"tool": source["tool"], "args": source.get("args") or {},
+                           **coverage([(pd.DataFrame(published.get("rows") or []), source.get("args") or {})]),
+                           "notes": list(stored.get("cautions") or []),
+                           **{k: answer_provenance[k] for k in keep if k in answer_provenance}}}
 
 
 TOOLS_BY_NAME = {t.name: t for t in tools.TOOLS}

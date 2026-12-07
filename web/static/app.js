@@ -119,16 +119,54 @@
     const g = entry.grounding;
     if (!g || (!g.checked && !g.skipped)) return null;
     const skipped = g.skipped ? ` ${g.skipped} not checked (whole numbers up to 12 and years).` : "";
+    const unit = g.unit_unchecked ? ` Unit not checked for ${g.unit_unchecked} (found among values whose unit the tables do not state).` : "";
+    const corrected = g.corrected ? " The answer was rewritten once after the check found a contradiction." : "";
     if (g.ok) {
       const found = g.checked ? `All ${g.checked} figures checked in this answer were found in the tool results.` : "No figure to check in this answer.";
-      return el("p", "grounding ok", found + skipped);
+      return el("p", "grounding ok", found + skipped + unit + corrected);
     }
     const parts = [];
     if ((g.unverified || []).length) parts.push(`Not found in the tool results, check before use: ${g.unverified.join(", ")}.`);
     if ((g.from_question || []).length) parts.push(`Found only in the question, an earlier answer or the instructions, not in this question's tool results: ${g.from_question.join(", ")}.`);
-    const p = el("p", "grounding warn", parts.join(" ") + skipped);
-    p.title = "The assistant must take every figure from its tools. These were not found there, at the precision written.";
+    if ((g.unit_mismatch || []).length) parts.push(`In the tool results only with another unit (a count written as a percentage, or the reverse): ${g.unit_mismatch.join(", ")}.`);
+    (g.direction_mismatch || []).forEach((d) => parts.push(`Direction contradicts the figures: the answer says it ${d.says === "rise" ? "rose" : "fell"}, but they go from ${d.from} to ${d.to} ("${d.sentence}").`));
+    const p = el("p", "grounding warn", parts.join(" ") + skipped + unit + corrected);
+    p.title = "The assistant must take every figure from its tools, and state its changes and units as the tools give them.";
     return p;
+  }
+
+  // What produced an answer or a table (wfp_agent/agent.py, provenance): data mode, data version, assistant version,
+  // model, rounds and periods. Names, dates, hashes and versions only.
+  function provenanceParts(p) {
+    const parts = [], d = p.data || {};
+    if (p.data_mode) parts.push(p.data_mode === "demo" ? "Synthetic demo data" : p.data_mode === "real" ? "Real data" : "No data");
+    const data = [d.merged_file ? `merged file ${d.merged_file}` : "", d.built_at ? `tables built ${String(d.built_at).slice(0, 10)}` : "",
+      d.tables_fingerprint ? `fingerprint ${String(d.tables_fingerprint).slice(0, 12)}` : ""].filter(Boolean);
+    if (data.length) parts.push("Data: " + data.join(", "));
+    const agent = [p.agent_version ? `version ${p.agent_version}` : "", p.agent_commit ? `commit ${String(p.agent_commit).slice(0, 7)}` : ""].filter(Boolean);
+    if (agent.length) parts.push("Assistant: " + agent.join(", "));
+    if (p.model) parts.push(`Model: ${p.model}`);
+    if ((p.rounds || []).length) parts.push("Rounds: " + p.rounds.join(", "));
+    if ((p.periods || []).length) parts.push("Years or periods: " + p.periods.join(", "));
+    return parts;
+  }
+  function answerProvenance(entry) {
+    const parts = entry.provenance ? provenanceParts(entry.provenance) : [];
+    if (!parts.length) return null;
+    const p = el("p", "provenance");
+    p.append(el("strong", "", "Provenance. "), document.createTextNode(parts.join(" · ") + "."));
+    return p;
+  }
+  function tableProvenance(pub) {
+    const prov = pub.provenance;
+    if (!prov) return null;
+    const box = el("div", "provenance");
+    const args = Object.entries(prov.args || {}).map(([k, v]) => `${k}=${v}`).join(", ");
+    const head = el("p");
+    head.append(el("strong", "", "Source. "), el("code", "", prov.tool), document.createTextNode(`${args ? ` (${args})` : ""}. ${provenanceParts(prov).join(" · ")}.`));
+    box.append(head);
+    if ((prov.notes || []).length) box.append(el("p", "", "Coverage and notes: " + prov.notes.join(" ")));
+    return box;
   }
 
   // The cautions of all the tool results of the question (wfp_agent/tools.py), from the server: shown whatever the
@@ -211,6 +249,8 @@
         }
         if (pub.note) r.append(el("p", "note", pub.note));
         r.append(table(pub));
+        const tp = tableProvenance(pub);
+        if (tp) r.append(tp);
         // A link back to the dashboard page that holds these figures (http or https only).
         if (pub.dashboard && /^https?:\/\//.test(pub.dashboard.url)) {
           const p = el("p", "dashboard-link");
@@ -225,6 +265,8 @@
       if (k) a.append(k);
       const g = grounding(entry);
       if (g) a.append(g);
+      const prov = answerProvenance(entry);
+      if (prov) a.append(prov);
       a.append(sources(entry));
       if (entry.tool_calls && entry.tool_calls.length) a.append(traceButton(entry));
       a.append(feedbackBox(entry, index));
@@ -374,6 +416,10 @@
       ? `Merged file ${data.merged_file}: ${Number(data.households).toLocaleString("en-US")} households, ${data.columns} columns. Tables built ${String(data.built_at || "").slice(0, 10)} from the dashboard run of ${String(data.dashboard_run || "").slice(0, 10)}.`
       : "The agent's tables are not built: run python build_agent_data.py."));
     if (data.synthetic) body.append(el("p", "error", "SYNTHETIC DEMO DATA: every value is invented."));
+    const agent = about.agent || {};
+    body.append(el("p", "muted", `Assistant version ${agent.version || "unknown"}, commit ${String(agent.commit || "unknown").slice(0, 7)}. `
+      + `Fingerprint of the tables: ${data.tables_fingerprint ? String(data.tables_fingerprint).slice(0, 12) : "not recorded (rebuild the tables)"}. `
+      + "Each answer and each published table shows these, with the rounds it covers."));
     const rows = about.rounds || [];
     if (rows.length) {
       const names = { round_id: "Id", round: "Round", survey: "Survey", series: "Series", final_rows: "Households", regions: "Regions", date_p01: "Fieldwork from", date_p99: "to" };

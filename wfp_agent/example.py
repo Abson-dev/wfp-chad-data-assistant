@@ -7,7 +7,7 @@ data after each rebuild.
 from __future__ import annotations
 
 from . import grounding, tools
-from .agent import SYSTEM, provenance
+from .agent import SYSTEM, provenance, with_provenance
 
 QUESTION = "How did emergency livelihood coping evolve, and in which regions did it improve or worsen most?"
 INDICATOR = "lcs_em"
@@ -62,10 +62,9 @@ def build() -> dict:
 
     tools.publish_result.call({"result_id": rid, "chart": "line", "x": "round", "y": "value", "series": "series",
                                "title": f"{info['label']}, all surveyed households", "note": "Unweighted. One line per series."})
-    published = tools.PUBLISHED[0] if tools.PUBLISHED else None
-    if published:
-        published = {**published, "dashboard": tools.dashboard_link(published["source"]["tool"])}
+    prov = {**provenance(tools.RESULTS), "model": "none (fixed example)"}
+    published = with_provenance(tools.PUBLISHED[0] if tools.PUBLISHED else None, prov)
     outputs = list(tools.OUTPUTS)
     return {"example": True, "question": question, "text": text, "published": published, "tool_calls": list(tools.TRACE),
-            "grounding": grounding.check(text, outputs, unchecked=[question, SYSTEM]), "provenance": {**provenance(), "model": "none (fixed example)"},
+            "grounding": grounding.check(text, outputs, unchecked=[question, SYSTEM]), "provenance": prov,
             "tool_outputs": outputs, "cautions": tools.question_cautions()}

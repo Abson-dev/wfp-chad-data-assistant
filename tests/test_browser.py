@@ -38,6 +38,8 @@ CASES = {
     # Tools with cautions, then no text at all: the table and the cautions still show.
     "silent": ([[("compare_rounds", {"indicator": "fcs_pb", "round_a": "R09", "round_b": "R10"})]], ""),
     "few": ([[("list_rounds", {})]], "In 2023, 3 regions."),
+    # A stated change whose direction word contradicts its two figures.
+    "direction": ([[("list_rounds", {})]], "It rose from 45.2% to 38.1%."),
     "attack": ([], "<img src=x onerror=\"window.INJECTED=1\"> <script>window.INJECTED=1</script> **plain**"),
 }
 
@@ -208,6 +210,25 @@ def test_the_check_says_how_many_figures_were_not_checked(page):
     assert turn.locator(".grounding.ok").text_content() == "No figure to check in this answer. 2 not checked (whole numbers up to 12 and years)."
 
 
+def test_the_answer_and_its_table_show_where_they_come_from(page):
+    turn = ask(page, "trend")
+    answer = turn.locator(".a > .provenance").text_content()
+    assert answer.startswith("Provenance.") and "Synthetic demo data" in answer and "Assistant: version" in answer
+    assert "fingerprint" in answer and "Rounds: R01" in answer
+    table = turn.locator(".result .provenance").text_content()
+    assert table.startswith("Source. get_indicator (indicator=lcs_em, breakdown=national).") and "Rounds: R01" in table
+    assert "Coverage and notes:" in table and "SYNTHETIC" in table
+    assert not page.problems and not page.outside
+
+
+def test_the_check_shows_a_direction_that_contradicts_the_figures(page):
+    turn = ask(page, "direction")
+    text = turn.locator(".grounding.warn").text_content()
+    assert "Direction contradicts the figures: the answer says it rose, but they go from 45.2 to 38.1" in text
+    assert "It rose from 45.2% to 38.1%." in text
+    assert not page.problems and not page.outside
+
+
 def test_an_answer_without_cautions_shows_no_caution_box(page):
     turn = ask(page, "attack")
     assert turn.locator(".cautions").count() == 0
@@ -231,6 +252,7 @@ def test_how_it_works_and_rounds_pages(page):
     page.locator(".side-nav [data-open=rounds]").click()
     page.locator("#info-body table").wait_for()
     assert page.locator("#info-body tbody tr").count() == 10 and "profile_indicator" in page.locator("#info-body").text_content()
+    assert "Assistant version" in page.locator("#info-body").text_content() and "Fingerprint of the tables" in page.locator("#info-body").text_content()
     page.click("#info-back")
     assert page.locator("#info").is_hidden() and page.locator("#welcome").is_visible()
     assert not page.problems and not page.outside

@@ -195,7 +195,10 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
         except FileNotFoundError:
             info, rows = None, []
         described = [{"name": t.name, "does": first_sentence(t.description or "")} for t in tools.TOOLS]
-        return {"data": info, "rounds": rows, "tools": described, "limits": tools.LIMITS}
+        from wfp_agent import __version__
+        from wfp_agent.agent import agent_commit
+        return {"data": info, "rounds": rows, "tools": described, "limits": tools.LIMITS,
+                "agent": {"version": __version__, "commit": agent_commit()}}
 
     @app.post("/api/example")
     def example(request: Request):

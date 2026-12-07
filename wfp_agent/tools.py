@@ -221,6 +221,11 @@ def _known_indicator(indicator: str) -> bool:
     return indicator in set(_table("indicator_catalog.csv")["id"])
 
 
+def _unit(indicator: str) -> str:
+    """The unit of an indicator, as the catalogue gives it (%, score...). The figure check reads "(%)" above a table."""
+    return str(_table("indicator_catalog.csv").set_index("id").loc[indicator, "unit"])
+
+
 UNKNOWN = "Unknown indicator '{}'. Call list_indicators to see the valid ids."
 
 
@@ -407,8 +412,8 @@ def compare_rounds(indicator: str, round_a: str, round_b: str, breakdown: str = 
     both = t[t["round_id"].isin([ra[0], rb[0]])]
     cautions = [] if same else [OTHER_SERIES.format(a=ra[0], sa=series[ra[0]], b=rb[0], sb=series[rb[0]])]
     cautions += [NO_TEST] + _hidden_regions(both) + _flag_cautions(both)
-    return _result(out, call, f"{indicator}: {ra[0]} to {rb[0]} ({col})", f"# {indicator} ({col}): {ra[0]} -> {rb[0]}.{note}\n",
-                   cautions)
+    head = f"# {indicator} ({_unit(indicator)}), {col}: {ra[0]} -> {rb[0]}; change = b - a.{note}\n"
+    return _result(out, call, f"{indicator}: {ra[0]} to {rb[0]} ({col})", head, cautions)
 
 
 @beta_tool
@@ -440,7 +445,8 @@ def rank_regions(indicator: str, round_id: str, figures: str = "as_merged") -> s
     out["all_surveyed"] = float(nat.iloc[0])
     out["gap"] = out["value"] - out["all_surveyed"]
     suppressed = int(t[(t["breakdown"] == "region") & t["suppressed"]].shape[0])
-    head = f"# {suppressed} region(s) hidden (under 30 households, or hidden with such a region).\n" if suppressed else ""
+    head = f"# {indicator} ({_unit(indicator)}), {col}, {rid[0]}.\n"
+    head += f"# {suppressed} region(s) hidden (under 30 households, or hidden with such a region).\n" if suppressed else ""
     # The flags of the regional rows and of the all-surveyed row the gaps are measured against.
     return _result(out.sort_values("value", ascending=False), call, f"{indicator} by region, {rid[0]}", head,
                    _hidden_regions(t) + _flag_cautions(pd.concat([t[t["breakdown"] == "national"], reg])))
