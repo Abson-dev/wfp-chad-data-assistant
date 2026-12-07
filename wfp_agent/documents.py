@@ -166,7 +166,9 @@ def extract_pages(path: Path) -> tuple[list[str], str]:
                 pages.append("")
         return pages, ""
     except Exception as e:
-        return [], f"unreadable ({type(e).__name__}: {str(e)[:80]})"
+        # pypdf opens an encrypted file with the empty password at once: AES needs the cryptography package.
+        kind = "encrypted" if "crypt" in f"{type(e).__name__} {e}".lower() or "AES" in str(e) else "unreadable"
+        return [], f"{kind} ({type(e).__name__}: {str(e)[:80]})"
 
 
 # ---- The index --------------------------------------------------------------------------------------------------------
