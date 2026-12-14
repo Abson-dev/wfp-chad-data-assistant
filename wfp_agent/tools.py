@@ -249,6 +249,11 @@ def _unit(indicator: str) -> str:
     return str(_table("indicator_catalog.csv").set_index("id").loc[indicator, "unit"])
 
 
+def _name(indicator: str) -> str:
+    """The indicator as a reader knows it, for result titles: its label, not its id (the model reads the id in the head)."""
+    return str(_table("indicator_catalog.csv").set_index("id").loc[indicator, "label"])
+
+
 UNKNOWN = "Unknown indicator '{}'. Call list_indicators to see the valid ids."
 
 
@@ -436,7 +441,7 @@ def compare_rounds(indicator: str, round_a: str, round_b: str, breakdown: str = 
     cautions = [] if same else [OTHER_SERIES.format(a=ra[0], sa=series[ra[0]], b=rb[0], sb=series[rb[0]])]
     cautions += [NO_TEST] + _hidden_regions(both) + _flag_cautions(both)
     head = f"# {indicator} ({_unit(indicator)}), {col}: {ra[0]} -> {rb[0]}; change = b - a.{note}\n"
-    return _result(out, call, f"{indicator}: {ra[0]} to {rb[0]} ({col})", head, cautions)
+    return _result(out, call, f"{_name(indicator)}: {ra[0]} to {rb[0]} ({col})", head, cautions)
 
 
 @beta_tool
@@ -471,7 +476,7 @@ def rank_regions(indicator: str, round_id: str, figures: str = "as_merged") -> s
     head = f"# {indicator} ({_unit(indicator)}), {col}, {rid[0]}.\n"
     head += f"# {suppressed} region(s) hidden (under 30 households, or hidden with such a region).\n" if suppressed else ""
     # The flags of the regional rows and of the all-surveyed row the gaps are measured against.
-    return _result(out.sort_values("value", ascending=False), call, f"{indicator} by region, {rid[0]}", head,
+    return _result(out.sort_values("value", ascending=False), call, f"{_name(indicator)} by region, {rid[0]}", head,
                    _hidden_regions(t) + _flag_cautions(pd.concat([t[t["breakdown"] == "national"], reg])))
 
 
@@ -507,7 +512,7 @@ def relate_indicators(indicator_x: str, indicator_y: str, round_id: str) -> str:
     pearson = out[indicator_x].corr(out[indicator_y])
     spearman = out[indicator_x].rank().corr(out[indicator_y].rank())
     head = f"# {len(out)} regions, {rid[0]}. Pearson r = {pearson:.2f}, Spearman rho = {spearman:.2f}.\n"
-    return _result(out, call, f"{indicator_x} and {indicator_y} by region, {rid[0]}", head, [ASSOCIATION])
+    return _result(out, call, f"{_name(indicator_x)} and {_name(indicator_y)} by region, {rid[0]}", head, [ASSOCIATION])
 
 
 @beta_tool
