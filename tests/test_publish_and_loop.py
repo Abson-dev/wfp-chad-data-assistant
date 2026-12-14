@@ -231,3 +231,14 @@ def test_every_eval_question_is_well_formed():
     known = set(pd.read_csv(tools.DATA / "indicator_catalog.csv")["id"])
     recipes = [r.split(":") for cell in q["expected_from"] for r in cell.split(";") if r]
     assert {r[1] for r in recipes if r[0] in ("ind", "indc", "chg", "top", "na")} <= known
+
+
+def test_the_whole_request_is_cached_and_thinking_blocks_are_bound():
+    """The tool loop's earlier rounds are read from the cache, and a thinking block the API cannot match to the
+    conversation (one the fallback model wrote) is dropped instead of failing the request."""
+    agent = scripted([])
+    agent.ask("q")
+    kw = agent.client.calls[0]
+    assert kw["cache_control"] == {"type": "ephemeral"}
+    assert kw["thinking"] == {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
+    assert kw["betas"] == ["server-side-fallback-2026-07-01", "thinking-binding-controls-2026-08-01"]
