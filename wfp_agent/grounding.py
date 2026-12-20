@@ -348,14 +348,16 @@ def check(answer: str, sources: list[str], unchecked: list[str] | None = None, d
     unchecked: texts that may contain a figure but cannot vouch for it (the question, earlier turns, the instructions).
     documents: what the document tools returned; a figure found there and not in the sources is a document's figure.
     Returns {checked: numbers looked for, skipped: numbers not checked (small whole numbers and years),
-    unverified: found nowhere, from_question: found only in the unchecked texts, unit_mismatch: found only as a value
-    of another unit (the three lists as written), unit_unchecked: how many figures written with a unit were found
-    only among values of unknown unit, from_documents: found in the documents' text and not in the data's tool results
-    (as written; not an error, not a verified figure of the data), documents_checked: how many figures were so found,
+    verified: found in the sources (as written, once each), unverified: found nowhere, from_question: found only in the
+    unchecked texts, unit_mismatch: found only as a value of another unit (the four lists as written), unit_unchecked:
+    how many figures written with a unit were found only among values of unknown unit, from_documents: found in the
+    documents' text and not in the data's tool results (as written; not an error, not a verified figure of the data),
+    documents_checked: how many figures were so found,
     direction_mismatch: the sentences whose direction word contradicts their figures (direction_mismatches),
     ok: every number looked for was found in the sources or the documents, with no mismatch}."""
     src, other, docs = Sources(sources), Sources(unchecked or []), Sources(documents or [])
     checked, skipped, unit_unchecked, documents_checked = 0, 0, 0, 0
+    verified: list[str] = []
     unverified: list[str] = []
     from_documents: list[str] = []
     from_question: list[str] = []
@@ -366,12 +368,12 @@ def check(answer: str, sources: list[str], unchecked: list[str] | None = None, d
             continue
         checked += 1
         found = src.find(n)
-        if found == FOUND:
-            continue
-        if found == UNIT_UNCHECKED:
-            unit_unchecked += 1
-            continue
         written = n.sign + n.written
+        if found in (FOUND, UNIT_UNCHECKED):
+            unit_unchecked += found == UNIT_UNCHECKED
+            if written not in verified:
+                verified.append(written)
+            continue
         if documents and docs.find(n) == FOUND:
             documents_checked += 1
             if written not in from_documents:
@@ -384,8 +386,8 @@ def check(answer: str, sources: list[str], unchecked: list[str] | None = None, d
         else:
             (from_question if other.has_number(n) else unverified).append(written)
     directions = direction_mismatches(answer)
-    return {"checked": checked, "skipped": skipped, "unverified": unverified, "from_question": from_question,
-            "unit_mismatch": unit_mismatch, "unit_unchecked": unit_unchecked, "direction_mismatch": directions,
+    return {"checked": checked, "skipped": skipped, "verified": verified, "unverified": unverified,
+            "from_question": from_question, "unit_mismatch": unit_mismatch, "unit_unchecked": unit_unchecked, "direction_mismatch": directions,
             "from_documents": from_documents, "documents_checked": documents_checked,
             "ok": not (unverified or from_question or unit_mismatch or directions)}
 

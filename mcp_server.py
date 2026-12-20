@@ -4,8 +4,9 @@
 
 The server exposes the same read-only tools as wfp_cli.py, with their descriptions and argument schemas. Each result
 ends with the cautions of its table and the provenance of the data (demo or real, build date, fingerprint), because no
-web app is there to show them. There is no publish_result and no automatic figure check: the client's model shows the
-rows itself, and the server's instructions ask it to check each figure against the tool results.
+web app is there to show them. There is no publish_result: the client's model shows the rows itself. The figure check
+of the web app is the tool check_answer: the client's model passes it its draft, which is checked (grounding.py)
+against the last tool results this server returned in the session, and corrects what it reports.
 
 Real tables are served only while the data-sharing agreement is valid (agreement.py) AND the person who runs the
 server states which model provider the MCP client sends the results to, in WFP_MCP_CLIENT_PROVIDER ("anthropic" for
@@ -19,6 +20,7 @@ import json
 import os
 import sys
 import threading
+from collections import deque
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -27,7 +29,7 @@ from mcp import types
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
-from wfp_agent import __version__, agreement, tools
+from wfp_agent import __version__, agreement, grounding, tools
 from wfp_agent.agent import agent_commit
 
 NAME = "wfp-chad-data"
@@ -37,6 +39,22 @@ SERVED = {t.name: t for t in tools.TOOLS if t.name != "publish_result"}
 PROMPT = Path(__file__).resolve().parent / "wfp_agent" / "system_prompt.md"
 # The tools keep the calls and results of one question in module state: one call at a time.
 LOCK = threading.Lock()
+# What the tools returned in this session, for check_answer: each call starts a new question for the tools
+# (begin_question), so the server keeps the last outputs itself, data and documents apart as grounding.check expects.
+RECENT_OUTPUTS = 40
+RECENT: deque[tuple[str, str]] = deque(maxlen=RECENT_OUTPUTS)
+CHECK = "check_answer"
+CHECK_SCHEMA = {"type": "object", "properties": {
+    "text": {"type": "string", "description": "The draft answer, as it will be shown."},
+    "question": {"type": "string", "description": "The question, so that a figure taken from it is reported apart.",
+                 "default": ""}}, "required": ["text"]}
+CHECK_DESCRIPTION = (
+    "Check the figures of a draft answer against the tool results this server returned in this session (the last "
+    f"{RECENT_OUTPUTS}), as the web app does under each answer: the figures found in the tool results, those found "
+    "nowhere, those found only in the question or the instructions, a percentage that is a count in the tool results "
+    "(or the reverse), a stated change whose direction word contradicts its two figures, the figures found only in the "
+    "reference documents, and how many small whole numbers and years were not checked. Call it before answering, with "
+    "the question, and fix or remove what it reports. It reads nothing else and changes nothing.")
 
 INSTRUCTIONS = """Tools on the merged WFP Chad resilience surveys (10 rounds, 2018 Baseline to 2023 Annual): how the data
 were merged, validation checks and data issues, 55 indicators by round and region, WFP interventions and costs, the
@@ -45,8 +63,9 @@ cost of WFP's assistance per household, and a library of public reference docume
 Rules for answering:
 - Every figure comes from a tool result of this question. Do no arithmetic: take changes, gaps and rankings from
   compare_rounds, rank_regions and profile_indicator. Say what is missing rather than approximate.
-- Before answering, check that each figure is in a tool result, that each stated change goes the way its word says, and
-  that each figure keeps the unit of its source (a share stays a percentage, a count a count).
+- Before answering, pass the draft to check_answer (with the question) and fix what it reports: each figure must be in
+  a tool result, each stated change must go the way its word says, and each figure must keep the unit of its source (a
+  share stays a percentage, a count a count).
 - Show the lines under "Cautions for the reader" of each result with your answer, and say when the data are the demo.
 - Give each figure its population, place, period and unit. The figures are unweighted sample estimates, with no
   confidence interval and no significance test.
@@ -98,7 +117,7 @@ def run_tool(name: str, arguments: dict | None) -> tuple[str, bool]:
     """The text of one tool call for the client, and whether it is an error."""
     tool = SERVED.get(name)
     if tool is None:
-        return f"Unknown tool '{name}'. The tools are: {', '.join(SERVED)}.", True
+        return f"Unknown tool '{name}'. The tools are: {', '.join([*SERVED, CHECK])}.", True
     refusal = client_refusal()
     if refusal:
         print(f"[{NAME}] {refusal}", file=sys.stderr)
@@ -113,16 +132,58 @@ def run_tool(name: str, arguments: dict | None) -> tuple[str, bool]:
         except (FileNotFoundError, agreement.AgreementError) as e:
             return str(e), True
         cautions = tools.question_cautions()
+        RECENT.extend(("data", o) for o in tools.OUTPUTS)
+        RECENT.extend(("documents", o) for o in tools.DOC_OUTPUTS)
     text = out
     if cautions:
         text += "\n\nCautions for the reader (show them with the answer):\n" + "\n".join(f"- {c}" for c in cautions)
     return text + "\n\n" + provenance_line(), False
 
 
+def check_answer(text: str, question: str = "") -> str:
+    """The figure check of a draft answer against the recent tool results of this session (grounding.check), as text.
+    The question and the instructions are not sources: a figure found only there is reported apart."""
+    with LOCK:
+        data = [o for kind, o in RECENT if kind == "data"]
+        docs = [o for kind, o in RECENT if kind == "documents"]
+    if not (text or "").strip():
+        return "Give the draft answer in text."
+    g = grounding.check(text, data, unchecked=[question or "", INSTRUCTIONS, PROMPT.read_text(encoding="utf-8")],
+                        documents=docs)
+    lines = [f"Figure check of the draft against the last {len(data) + len(docs)} tool results of this session "
+             f"({len(data)} from the data, {len(docs)} from the documents)."]
+    if not data and not docs:
+        lines.append("No tool result yet in this session: call the tools first, then check the draft again.")
+    lines.append(f"Checked: {g['checked']} figures. Found in the tool results: {', '.join(g['verified']) or 'none'}.")
+    if g["unverified"]:
+        lines.append(f"Not found in the tool results (fix or remove): {', '.join(g['unverified'])}.")
+    if g["from_question"]:
+        lines.append("Found only in the question or the instructions, not in a tool result (fix or remove): "
+                     f"{', '.join(g['from_question'])}.")
+    if g["unit_mismatch"]:
+        lines.append("In the tool results only with another unit, a count written as a percentage or the reverse (fix): "
+                     f"{', '.join(g['unit_mismatch'])}.")
+    for d in g["direction_mismatch"]:
+        lines.append(f"Direction contradicts the figures (fix): \"{d['sentence']}\" says it "
+                     f"{'rose' if d['says'] == 'rise' else 'fell'}, but the figures go from {d['from']} to {d['to']}.")
+    if g["from_documents"]:
+        lines.append(f"From the documents, not checked against the data (cite the document): {', '.join(g['from_documents'])}.")
+    if g["unit_unchecked"]:
+        lines.append(f"Unit not checked for {g['unit_unchecked']} (found among values whose unit the tables do not state).")
+    if g["skipped"]:
+        lines.append(f"Not checked: {g['skipped']} (whole numbers up to 12 and years).")
+    lines.append("Result: every figure checked was found, with no mismatch." if g["ok"] and (data or docs)
+                 else "Result: fix what is listed, then check the draft again.")
+    return "\n".join(lines)
+
+
 def tool_list() -> list[types.Tool]:
     hints = types.ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
     return [types.Tool(name=t.name, description=t.description, input_schema=t.input_schema, annotations=hints)
-            for t in SERVED.values()]
+            for t in SERVED.values()] + [
+        types.Tool(name=CHECK, description=CHECK_DESCRIPTION, input_schema=CHECK_SCHEMA,
+                   annotations=types.ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=False,
+                                                     open_world_hint=False))]
 
 
 async def list_tools(ctx, params) -> types.ListToolsResult:
@@ -130,6 +191,10 @@ async def list_tools(ctx, params) -> types.ListToolsResult:
 
 
 async def call_tool(ctx, params: types.CallToolRequestParams) -> types.CallToolResult:
+    if params.name == CHECK:
+        args = params.arguments or {}
+        text = await anyio.to_thread.run_sync(check_answer, str(args.get("text") or ""), str(args.get("question") or ""))
+        return types.CallToolResult(content=[types.TextContent(text=text)], is_error=False)
     text, error = await anyio.to_thread.run_sync(run_tool, params.name, params.arguments)
     return types.CallToolResult(content=[types.TextContent(text=text)], is_error=error)
 
