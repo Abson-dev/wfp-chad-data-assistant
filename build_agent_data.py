@@ -130,11 +130,12 @@ def drop_extremes(path: Path) -> None:
 
 
 def fingerprint(folder: Path) -> str:
-    """SHA-256 of the built tables (names and bytes, in name order, build_info.json left out): the version of the data
-    an answer rests on, shown with each answer. The same dashboard output gives the same fingerprint."""
+    """SHA-256 of the built tables (names and bytes, in name order, build_info.json and the scans of new rounds left
+    out): the version of the data an answer rests on, shown with each answer. The same dashboard output gives the same
+    fingerprint."""
     h = hashlib.sha256()
     for f in sorted(folder.rglob("*")):
-        if f.is_file() and f.name != "build_info.json":
+        if f.is_file() and f.name != "build_info.json" and "new_rounds" not in f.relative_to(folder).parts:
             h.update(f.relative_to(folder).as_posix().encode("utf-8") + b"\0")
             h.update(f.read_bytes() + b"\0")
     return h.hexdigest()
