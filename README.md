@@ -86,13 +86,14 @@ The dashboard's `prepare_app_data.R` is the only step that reads household data.
 
 The assistant and the [dashboard](https://abson-dev.shinyapps.io/wfp-chad-data-merging/) share their figures: `build_agent_data.py` reads the dashboard's aggregates, so rebuild the assistant's tables after each dashboard refresh. Each published result links back to the dashboard page that holds it (for example `#page=costs`), which opens after the dashboard's login. The dashboard's About page describes the assistant, and shows an "Ask the assistant" link once it is hosted (`WFP_ASSISTANT_URL` on the dashboard's server).
 
-## Three ways to use it
+## Four ways to use it
 
 | Way | Needs | For |
 |---|---|---|
 | **Web app**: `run_web.bat` (Windows) or `python web/app.py` | `ANTHROPIC_API_KEY` | Chat, charts, tables, CSV |
 | **Command line**: `python ask.py "..."` | `ANTHROPIC_API_KEY` | One question, or interactive |
 | **Skill**: [`skill/SKILL.md`](skill/SKILL.md) with `wfp_cli.py` | An assistant that loads skills, such as Claude Code | The same tools from the assistant you already use |
+| **MCP server**: `python mcp_server.py` | An MCP client, such as Claude Desktop or Claude Code | The same tools, with their cautions and provenance, in any app that speaks the Model Context Protocol ([below](#mcp-server)) |
 
 Anyone can run the tools directly with `python wfp_cli.py`, with no API key.
 
@@ -103,6 +104,28 @@ In the web app, the welcome page and the side bar also give:
 - **An opinion under each answer** (useful or not, with a comment), kept in `feedback.jsonl` in the state folder, with the account that gave it. Read it to find weak answers; a question that failed is a good new line for `evals/questions.csv`.
 
 ![The fixed example written by the server, on the invented dashboard](docs/screenshots/example.png)
+
+## MCP server
+
+[`mcp_server.py`](mcp_server.py) serves the read-only tools of `wfp_cli.py` over the Model Context Protocol, so that Claude Desktop, Claude Code or another MCP client can call them. It needs no API key: the client's own model answers. Each result ends with the cautions of its table and a provenance line (demo or real data, merged file, build date, fingerprint of the tables, assistant version), since no web app is there to show them. The server also gives the client short answering rules (its instructions) and the web app's full rules as the prompt `wfp_rules`. There is no `publish_result` and no automatic figure check: the rules ask the client's model to show the rows and to check each figure itself.
+
+Claude Desktop (`claude_desktop_config.json`, Settings, Developer, Edit config), with the paths of this computer:
+
+```json
+{
+  "mcpServers": {
+    "wfp-chad-data": {
+      "command": "C:\\path\\to\\wfp-agent\\python.exe",
+      "args": ["C:\\path\\to\\wfp-chad-data-assistant\\mcp_server.py"],
+      "env": { "WFP_AGENT_DATA": "C:\\path\\to\\wfp-chad-data-assistant\\demo_data" }
+    }
+  }
+}
+```
+
+Claude Code: `claude mcp add wfp-chad-data -- python mcp_server.py`, from the root of this repository.
+
+**Real tables** are served only while the data-sharing agreement is valid, as for the other ways, and only when the configuration also says which model provider the client sends the results to: `"WFP_MCP_CLIENT_PROVIDER": "anthropic"` for Claude Desktop or Claude Code, `"local"` for a model on this computer or on a host of `model_hosts`. It must be in the agreement's `allowed_model_providers`. The server cannot see the client's model, so this is the declaration of the person who sets it up: do not connect the server to a client whose model the agreement does not cover. The client keeps its own history of the results it received, outside this app's state folder.
 
 ## What it can answer
 
@@ -246,6 +269,7 @@ Only the evals say how good the model's answers are, and only the expert grading
 ├── ask.py                 command line: questions to the model
 ├── manage_users.py        the administrator's command line: accounts and the security log
 ├── wfp_cli.py             command line: the tools, no API key
+├── mcp_server.py          the same tools over MCP, for Claude Desktop or Claude Code
 ├── limits.json            limits per question and for the web app
 ├── run_web.bat            starts the web app on this computer
 ├── wfp_agent/
