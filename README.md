@@ -38,6 +38,7 @@ export WFP_AGENT_DATA=demo_data                      # Windows PowerShell: $env:
 python wfp_cli.py list
 python wfp_cli.py trace_variable variable=rCSIBorrow
 python wfp_cli.py get_merge_status module=Shocks
+python wfp_cli.py suggest_mapping new_round=R11 family=Shocks    # an invented new round
 python wfp_cli.py rank_regions indicator=fcs_pb round_id=R10
 ```
 
@@ -140,6 +141,7 @@ Claude Code: `claude mcp add wfp-chad-data -- python mcp_server.py`, from the ro
 | About | Tool | Gives |
 |---|---|---|
 | **The merge** | `trace_variable` | For a variable and each round: the source column, type, coverage, question and value labels, and the share of households whose merged value equals the raw one |
+| | `suggest_mapping` | A draft mapping of a **new round**: for each harmonised variable of a family, the three likeliest columns of the new file, why (same name as an earlier source, or close question label and name), and the source used last. From the file's column names, labels and types only ([A new round](#a-new-round)); a draft for a person, it changes nothing |
 | | `compare_original` | WFP's raw files against the merged file on the same households: scores recomputed from the raw items, each variable's statistics on both sides, and how each raw code became a merged code |
 | | `describe_variable` | The distribution of a column of the merged file by round |
 | | `search_variables` | Columns and workbook variables by name or label, in English or French, accents ignored |
@@ -217,6 +219,21 @@ python ask.py "Which validation checks fail?"
 
 **No local model has been tested with this assistant, and the quality of its answers with one is unknown until the evaluation (`evals/`) is run with it.** Real tables are used only if the data-sharing agreement allows the provider: `allowed_model_providers` in `agreement.local.json` (`["anthropic"]`, `["local"]` or both), and `model_hosts` for a model server that is not on this computer. [docs/partner-install.md](docs/partner-install.md) describes a full installation on a partner's premises.
 
+## A new round
+
+The merge stays in the [merging repository](https://github.com/Abson-dev/WFP_Chad_Cost_Benefit_Analysis_data_merging) and follows its procedure; the assistant prepares it and checks it.
+
+1. **Scan the new file** on the computer that holds it, with the agreement in force (it must cover the new round): `pip install pyreadstat`, then
+   ```bash
+   python scan_round.py "path/to/new_round.sav" R11
+   ```
+   It reads the file's metadata only (no row) and writes each column's name, question label, type and number of value labels to `data/new_rounds/R11.csv`; the value labels themselves are left out, as they can name villages or enumerators. A new build empties `data/`: scan again after it.
+2. **Draft the mapping**: ask the assistant (*"Propose the mapping of R11 for the Shocks family"*) or run `python wfp_cli.py suggest_mapping new_round=R11 family=Shocks`. For each harmonised variable it gives the three likeliest columns: a column with the name used last first, then an older name, then by how close the question label and the parts of the name are to the earlier sources'; it lists the variables with no candidate and those never asked before, and whether the type changed. Only the rounds before the new one are used.
+3. **Check and write it**: a person checks each candidate against the questionnaire and the value labels in the raw file (a same-name column can hide a changed question, and codes can be reversed), writes the mapping in the harmonisation workbook, adds the round to `app/config/rounds.csv`, adapts the Rmds and runs the do-files in the order of *Reproduce the merge*.
+4. **Check the merge**: refresh the dashboard (`prepare_app_data.R`), rebuild the tables, then use `trace_variable`, `compare_original`, `get_validation_checks` and `search_data_issues` on the new round. Update the rounds in the instructions and this README, and the eval questions.
+
+How far to trust the draft: `python evals/backtest_mapping.py` treats each past round as new (the round and all later ones hidden) and counts how often the source really used comes first and in the top 3, apart for renamed columns. It needs the real tables; its report holds rates and counts only. It is optimistic, since a real file also has columns the merge never used. On the invented tables every source is found, which says nothing of the real ones.
+
 ## Reference documents
 
 Besides the tables, the assistant can search and read a library of 181 public reference documents (113 in English, 68 in French, 2002 to 2026) to explain the context of its figures: what an indicator means and how it is computed, its thresholds, survey methods, the programme's history, and the situation in Chad in each year of the surveys. The library covers WFP's own documents on the programme (the evaluation of the Chad resilience activities 2018-2022 with its terms of reference and management response; the Chad country strategic plans, their evaluation and the annual country reports; the Sahel Integrated Resilience Programme's cost-benefit analyses, averted-needs estimate, evidence and progression notes; WFP's resilience policy, its evaluation and its theory of change); the indicator guidance (FCS, FCS-N, rCSI, LCS, CARI, resilience capacity, dietary diversity, the FFA manual); the Cadre Harmonisé manuals and Chad's communication sheets 2018-2023; FEWS NET's Chad outlooks 2018-2023; OCHA's humanitarian response plans; national strategies; and survey methods (sampling, weights). [`references/manifest.csv`](references/manifest.csv) lists every document with its organisation, year, language, type, topics, source URL, licence, pages, size and SHA-256.
@@ -265,7 +282,7 @@ python evals/score_rubric.py SHEET KEY         # scores the graded sheet: shares
 | `tests/test_provenance.py` | The fingerprint of the tables, the assistant's commit, and the provenance carried by each answer and published result | Scripted |
 | `tests/test_mcp_server.py` | The MCP server: its tools, cautions and provenance, the agreement rule, and `check_answer` on the session's tool results | No |
 | `tests/test_direction_and_units.py` | The direction and unit checks of the figure check, the one correction asked of the model, and how the check shows in `ask.py`, the web app and the eval report | Scripted |
-| `evals/run_evals.py` | 53 questions with values computed apart from the agent or citing the reference documents, 15 attack cases, thresholds set before any run, tokens and cost, a versioned report ([evals/README.md](evals/README.md)) | **Live**; `--dry-run` scripted |
+| `evals/run_evals.py` | 54 questions with values computed apart from the agent or citing the reference documents, 15 attack cases, thresholds set before any run, tokens and cost, a versioned report ([evals/README.md](evals/README.md)) | **Live**; `--dry-run` scripted |
 | [`evals/RUBRIC.md`](evals/RUBRIC.md) | Experts score the answers of the agent and of the model alone, blind, on correctness, depth and objectivity | **Live**, and people |
 
 Only the evals say how good the model's answers are, and only the expert grading says whether they are good enough to use. A full run makes paid API calls, once per question plus its tool rounds: measure the cost of two or three questions with `--only` first, with the prices of [`evals/prices.json`](evals/prices.json) (Claude Opus 5.5, read on 2026-12-07: check them before a paid run). The thresholds in [`evals/thresholds.json`](evals/thresholds.json) were confirmed by the owner on 2026-12-07, before any run with the real model. Commit every report of a run with the real model (`evals/reports/`). Run them after any change to [the instructions](wfp_agent/system_prompt.md), the tools or the model. The [agent card](docs/agent-card.md) states the intended use, the limits and the evaluation status.

@@ -378,14 +378,44 @@ def write_app(app: Path) -> None:
     (d / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
 
+# An invented new round as scan_round.py would see it (names, labels, types, number of value labels), for
+# suggest_mapping: some columns keep their name, some are renamed with a similar question, one is new, and the
+# rest are distractors.
+DEMO_SCAN = [
+    ("_id", "_id", "double", 0),
+    ("HHHSex", "Sexe du chef de ménage", "double", 2),
+    ("taille_menage", "Taille du ménage (nombre de personnes vivant ensemble)", "double", 0),
+    ("FCS", "Score de consommation alimentaire", "double", 0),
+    ("rcsi_emprunt", "Emprunter de la nourriture ou compter sur l'aide de parents", "double", 0),
+    ("jours_cereales", "Céréales et tubercules (jours)", "double", 0),
+    ("choc_secheresse_12m", "Sécheresse ou manque de pluie au cours des 12 derniers mois", "double", 2),
+    ("acces_marche_2", "Accès au marché le plus proche", "double", 3),
+    ("date_entretien", "Date de l'entretien", "double", 0),
+    ("enqueteur", "Code de l'enquêteur", "string", 0),
+    ("choc_inondation_12m", "Inondation au cours des 12 derniers mois", "double", 2),
+    ("distance_eau", "Temps pour aller au point d'eau (minutes)", "double", 0),
+]
+
+
+def write_demo_scan(out: Path, round_id: str = "R11") -> Path:
+    folder = out / "new_rounds"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{round_id}.csv"
+    pd.DataFrame(DEMO_SCAN, columns=["variable", "label", "type", "n_codes"]).to_csv(path, index=False, encoding="utf-8")
+    return path
+
+
 def build(out: Path, keep_app: Path | None = None) -> dict:
-    """Write the invented dashboard folder, then build the assistant's tables from it into `out`."""
+    """Write the invented dashboard folder, then build the assistant's tables from it into `out`, with an invented
+    scanned new round (R11) for suggest_mapping."""
     app = keep_app or Path(tempfile.mkdtemp(prefix="wfp_demo_app_"))
     try:
         if app.exists() and keep_app:
             shutil.rmtree(app)
         write_app(app)
-        return build_agent_data.build(app, out, demo=True, catalogue_csv=app / "indicator_catalog.csv", costs_dir=app / "costs")
+        info = build_agent_data.build(app, out, demo=True, catalogue_csv=app / "indicator_catalog.csv", costs_dir=app / "costs")
+        write_demo_scan(out)
+        return info
     finally:
         if not keep_app:
             shutil.rmtree(app, ignore_errors=True)
