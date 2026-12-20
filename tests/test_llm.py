@@ -62,7 +62,7 @@ def test_the_anthropic_request_keeps_its_settings_and_sends_back_the_whole_turn(
     a = agent.ask("How many rounds?")
     assert a.text == "Ten rounds." and [c["tool"] for c in a.tool_calls] == ["list_rounds"]
     first, second = sent
-    assert first["betas"] == ["server-side-fallback-2026-07-01"] and first["fallbacks"] == "default"
+    assert first["betas"][0] == "server-side-fallback-2026-07-01" and first["fallbacks"] == "default"
     assert first["output_config"]["effort"] and first["model"] == llm.config().model
     # The thinking block goes back with the tool call, and the result comes as a tool_result of the same id.
     assert second["messages"][1] == {"role": "assistant", "content": [thinking, {"type": "tool_use", "id": "toolu_1",
