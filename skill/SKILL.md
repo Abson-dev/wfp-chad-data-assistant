@@ -17,6 +17,7 @@ python wfp_cli.py trace_variable variable=rCSIBorrow
 python wfp_cli.py describe_variable variable=HHHSex round_id=R10
 python wfp_cli.py search_variables term=sécheresse
 python wfp_cli.py get_merge_status module=Markets
+python wfp_cli.py suggest_mapping new_round=R11 family=Shocks   # draft mapping of a scanned new round (scan_round.py)
 python wfp_cli.py get_validation_checks status=fail
 python wfp_cli.py search_data_issues keyword=coping
 python wfp_cli.py get_indicator indicator=fcs_pb rounds="R08,R10"

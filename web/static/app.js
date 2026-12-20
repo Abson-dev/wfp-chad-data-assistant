@@ -8,7 +8,9 @@
     ["Compare regions", "Quelles régions ont le plus souffert de chocs au cours des 12 derniers mois en 2023 ?"],
   ];
   // chats: the account's chat list from the server; current: the open chat {id, title, turns}.
-  let chats = [], current = null, running = false, limits = {};
+  let chats = [], current = null, running = false, limits = {}, synthetic = false;
+  // The Vega view of each answer's chart, for the report (an entry may be drawn again; the last view is kept).
+  const views = new WeakMap();
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 
   // Small safe renderer: headings, lists, tables, bold and inline code, built as DOM nodes.
@@ -224,6 +226,132 @@
     return b;
   }
 
+  // ---- The answer as one standalone HTML file -------------------------------------------------------------------
+  // Built here from the answer in memory, with the same safe renderer: every text goes in as a text node and the page
+  // is serialised by the browser, so nothing the model or the data say becomes markup. The file has no script, inline
+  // CSS only, and a policy that lets it load nothing; it reads offline and prints.
+  const REPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+  const REPORT_CSS = [
+    "body{margin:0;background:#fff;color:#1F2933;font:15px/1.5 'Segoe UI',Roboto,Arial,sans-serif}",
+    ".report{max-width:900px;margin:0 auto;padding:1.5rem}",
+    "h1{margin:0 0 .2rem;color:#17324D;font-size:1.35rem}h2{margin:1.3rem 0 .4rem;color:#17324D;font-size:1.05rem}",
+    ".meta,.muted,.note,.footer{color:#6B7785;font-size:.82rem}",
+    ".banner{margin:0 0 1rem;padding:.5rem .8rem;background:#FFF7E0;color:#83610A;border:1px solid #F1E3BD;border-radius:6px;font-weight:700}",
+    ".q{margin:0;padding:.55rem .85rem;border:1px solid #E2E6EB;border-radius:8px;background:#F3F5F7;white-space:pre-wrap}",
+    ".answer-text p,.answer-text ul,.answer-text ol{max-width:72ch;margin:0 0 .6rem}.answer-text h4{margin:.8rem 0 .3rem;color:#17324D}",
+    "code{background:#E8F4F4;color:#0B5F62;padding:0 .25rem;border-radius:4px;font-size:.86em}",
+    "table{border-collapse:collapse;margin:.4rem 0 .8rem;font-size:.82rem;font-variant-numeric:tabular-nums}",
+    "th,td{border:1px solid #E2E6EB;padding:.25rem .55rem;text-align:left;vertical-align:top}th{background:#F3F5F7}td.num{text-align:right}",
+    ".result{border:1px solid #E2E6EB;border-radius:8px;padding:.6rem 1rem;margin:.6rem 0}.result h2{margin-top:.2rem}",
+    ".chart svg{max-width:100%;height:auto}",
+    ".cautions{margin:.6rem 0;padding:.35rem .7rem;border-left:3px solid #83610A;background:#FFF7E0;font-size:.86rem}",
+    ".cautions-title,.documents-title{margin:0 0 .15rem;font-weight:650}",
+    ".documents-cited{margin:.6rem 0;padding:.35rem .7rem;border-left:3px solid #0B5F62;background:#E8F4F4;font-size:.86rem;overflow-wrap:anywhere}",
+    ".grounding{margin:.6rem 0;padding:.3rem .6rem;border-radius:6px;font-size:.86rem}",
+    ".grounding.ok{background:#E8F4F4;color:#0B5F62}.grounding.warn{background:#FFF7E0;color:#83610A;font-weight:600}",
+    ".provenance{font-size:.8rem;color:#4A5563;overflow-wrap:anywhere}.provenance p{margin:.2rem 0}",
+    "a{color:#0B5F62}",
+    "@media print{.report{padding:0;max-width:none}.result{break-inside:avoid}table{font-size:8pt}.banner{border:2px solid #83610A}}",
+  ].join("\n");
+  function escapeHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
+  // Vega's SVG of a chart on screen, without anything that could run or load: no script or foreign object, no event
+  // handler, no link out of the drawing. The file's policy would block them anyway.
+  function safeSvg(markup) {
+    const doc = new DOMParser().parseFromString(markup, "image/svg+xml");
+    const svg = doc.documentElement;
+    if (!svg || svg.localName !== "svg" || doc.getElementsByTagName("parsererror").length) return null;
+    svg.querySelectorAll("script, foreignObject, iframe, image, use").forEach((n) => n.remove());
+    [svg, ...svg.querySelectorAll("*")].forEach((n) => [...n.attributes].forEach((a) => {
+      const name = a.name.toLowerCase();
+      if (name.startsWith("on") || ((name === "href" || name.endsWith(":href")) && !a.value.startsWith("#")) || /url\(\s*['"]?\s*(?!#)/i.test(a.value)) n.removeAttribute(a.name);
+    }));
+    return document.importNode(svg, true);
+  }
+  function plainTable(pub) {
+    const t = el("table"), head = t.createTHead().insertRow(), body = t.createTBody();
+    pub.columns.forEach((c) => head.append(el("th", "", c.replace(/_/g, " "))));
+    pub.rows.forEach((r) => {
+      const tr = body.insertRow();
+      pub.columns.forEach((c) => { const td = tr.insertCell(); td.textContent = fmt(r[c]); if (typeof r[c] === "number") td.className = "num"; });
+    });
+    return t;
+  }
+  async function reportHtml(entry) {
+    const page = el("div", "report");
+    const demo = synthetic || !!(entry.provenance && entry.provenance.data_mode === "demo");
+    if (demo) page.append(el("p", "banner", "SYNTHETIC DEMO DATA: every value in this report is invented."));
+    page.append(el("h1", "", "WFP Chad data assistant: answer"));
+    const when = entry.at ? `Answered ${String(entry.at).slice(0, 16).replace("T", " ")} UTC. ` : "";
+    page.append(el("p", "meta", `${when}Saved ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC.`));
+    page.append(el("h2", "", "Question"), el("p", "q", entry.question || ""));
+    if (entry.place) page.append(el("p", "muted", `Place selected: ${entry.place.name} (${entry.place.level})`));
+    if (entry.example) page.append(el("p", "muted", "Example · written by the server from the tables, no model"));
+    page.append(el("h2", "", "Answer"));
+    const text = el("div", "answer-text");
+    if (entry.text) markdown(text, entry.text); else text.append(el("p", "muted", "No text answer from the model."));
+    page.append(text);
+    const pub = entry.published;
+    if (pub) {
+      const r = el("section", "result");
+      r.append(el("h2", "", pub.title || "Result"));
+      const view = views.get(entry);
+      if (view) {
+        const svg = await view.toSVG().then(safeSvg).catch(() => null);
+        if (svg) { const fig = el("div", "chart"); fig.append(svg); r.append(fig); }
+      }
+      if (pub.note) r.append(el("p", "note", pub.note));
+      r.append(plainTable(pub));
+      const tp = tableProvenance(pub);
+      if (tp) r.append(tp);
+      page.append(r);
+    }
+    [cautions(entry), documentsCited(entry), grounding(entry), answerProvenance(entry)].forEach((n) => { if (n) page.append(n); });
+    const calls = entry.tool_calls || [];
+    if (calls.length) {
+      page.append(el("h2", "", `Tool calls (${calls.length})`));
+      const ol = el("ol");
+      calls.forEach((c) => {
+        const li = el("li");
+        li.append(el("code", "", c.tool), document.createTextNode(" " + Object.entries(c.args || {}).map(([k, v]) => `${k}=${v}`).join(", ")));
+        ol.append(li);
+      });
+      page.append(ol);
+    }
+    page.append(el("p", "footer", "Figures are unweighted and preliminary, not official WFP results. Regional results are shared under WFP's agreement: keep them out of anything public. AI can make mistakes: check the sources."));
+    return "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n"
+      + `<meta http-equiv="Content-Security-Policy" content="${REPORT_CSP}">\n`
+      + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"
+      + `<title>${escapeHtml("WFP Chad data assistant: " + (entry.question || "answer").slice(0, 80))}</title>\n`
+      + `<style>\n${REPORT_CSS}\n</style>\n</head>\n<body>\n${page.outerHTML}\n</body>\n</html>\n`;
+  }
+  function reportButton(entry, index) {
+    const b = el("button", "report", "Download the report (HTML)");
+    b.type = "button";
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const d = new Date(), day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        download(`wfp-chad-answer-${day}-${index + 1}.html`, await reportHtml(entry), "text/html");
+      } finally { b.disabled = false; }
+    };
+    return b;
+  }
+
+  // Follow-up questions the server built from the answer's tool calls (wfp_agent/followups.py): a click asks one.
+  function followupsBox(entry) {
+    const list = entry.followups || [];
+    if (!list.length) return null;
+    const box = el("div", "followups");
+    box.append(el("span", "followups-title", "Ask next"));
+    list.forEach((q) => {
+      const b = el("button", "followup", q);
+      b.type = "button";
+      b.onclick = () => { if (running) return; $("question").value = q; ask(q); $("question").value = ""; };
+      box.append(b);
+    });
+    return box;
+  }
+
   // An opinion on the answer: kept with the account on the server, to find weak answers and new eval questions.
   function feedbackBox(entry, index) {
     const box = el("div", "feedback");
@@ -261,6 +389,7 @@
   function renderTurn(entry, index) {
     const turn = el("article", "turn");
     turn.append(el("div", "q", entry.question));
+    if (entry.place) turn.append(el("p", "place-tag", `Place selected: ${entry.place.name} (${entry.place.level})`));
     if (entry.example) turn.append(el("p", "example-tag", "Example · written by the server from the tables, no model"));
     const a = el("div", "a");
     if (entry.error) a.append(el("p", "error", entry.error));
@@ -276,7 +405,8 @@
         if (pub.chart) {
           const c = el("div", "chart");
           r.append(c);
-          requestAnimationFrame(() => window.wfpChart.draw(c, pub).catch(() => c.replaceWith(el("p", "error", "The chart could not be drawn; the table below has the figures."))));
+          requestAnimationFrame(() => window.wfpChart.draw(c, pub).then((view) => { if (view) views.set(entry, view); })
+            .catch(() => c.replaceWith(el("p", "error", "The chart could not be drawn; the table below has the figures."))));
         }
         if (pub.note) r.append(el("p", "note", pub.note));
         r.append(table(pub));
@@ -301,7 +431,12 @@
       const prov = answerProvenance(entry);
       if (prov) a.append(prov);
       a.append(sources(entry));
-      if (entry.tool_calls && entry.tool_calls.length) a.append(traceButton(entry));
+      const fu = followupsBox(entry);
+      if (fu) a.append(fu);
+      const downloads = el("div", "downloads");
+      if (entry.tool_calls && entry.tool_calls.length) downloads.append(traceButton(entry));
+      downloads.append(reportButton(entry, index));
+      a.append(downloads);
       a.append(feedbackBox(entry, index));
     }
     turn.append(a);
@@ -363,6 +498,9 @@
     running = true;
     $("send").disabled = true;
     $("welcome").hidden = true; $("info").hidden = true; $("thread").hidden = false;
+    // The place picked with "@" goes with this question only; the server checks it against the tables' places.
+    const place = placeChoice;
+    setPlace(null);
     const live = el("article", "turn");
     live.append(el("div", "q", question));
     const steps = el("ol", "steps");
@@ -370,10 +508,10 @@
     live.append(wait, steps);
     $("thread").append(live);
     live.scrollIntoView({ block: "start" });
-    const entry = { question, tool_calls: [] };
+    const entry = { question, tool_calls: [], ...(place ? { place } : {}) };
     let answered = false;
     try {
-      const res = await fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, chat_id: current.id }) });
+      const res = await fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, chat_id: current.id, ...(place ? { context: { place: place.code } } : {}) }) });
       if (res.status === 401) { boot(); throw new Error("Your session has ended: sign in again."); }
       if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.detail || `The server answered ${res.status}.`); }
       const reader = res.body.getReader(), dec = new TextDecoder();
@@ -496,7 +634,8 @@
     $("who").replaceChildren(el("span", "who-name", status.user.name), el("span", "who-email", status.user.email));
     const banner = $("banner");
     const notes = [];
-    if (status.data && status.data.synthetic) notes.push("SYNTHETIC DEMO DATA: every value is invented.");
+    synthetic = !!(status.data && status.data.synthetic);
+    if (synthetic) notes.push("SYNTHETIC DEMO DATA: every value is invented.");
     if (!status.data) notes.push("The agent's tables are not built: run python build_agent_data.py.");
     if (!status.has_api_key) notes.push("No ANTHROPIC_API_KEY is set: the assistant cannot answer yet.");
     banner.textContent = notes.join(" "); banner.hidden = !notes.length;
@@ -522,7 +661,89 @@
   document.querySelectorAll("[data-open]").forEach((b) => { b.onclick = () => open(b.dataset.open); });
   $("info-back").onclick = () => paintAll();
   $("ask").addEventListener("submit", (e) => { e.preventDefault(); const q = $("question").value.trim(); if (q) { $("question").value = ""; ask(q); } });
-  $("question").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("ask").requestSubmit(); } });
+  // ---- "@" in the question box: the places of the tables ---------------------------------------------------------
+  // Names and codes from /api/places; accents and case ignored when matching. Picking one replaces "@text" by its name
+  // and shows it as a removable chip; the question is sent with its code.
+  let places = null, placeChoice = null, placeMatches = [], placeActive = 0, placeAt = -1;
+  const fold = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  async function loadPlaces() {
+    if (places) return places;
+    const j = await api("/api/places").catch(() => null);
+    if (j) places = j.places || [];
+    return places || [];
+  }
+  function closePlaces() {
+    const list = $("place-list");
+    list.hidden = true; list.textContent = "";
+    placeMatches = []; placeAt = -1;
+    $("question").setAttribute("aria-expanded", "false");
+    $("question").removeAttribute("aria-activedescendant");
+  }
+  function paintPlaces() {
+    const list = $("place-list");
+    list.textContent = "";
+    placeMatches.forEach((p, i) => {
+      const li = el("li", i === placeActive ? "active" : "");
+      li.id = `place-option-${i}`;
+      li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", String(i === placeActive));
+      li.append(el("span", "place-name", p.name), el("span", "place-level", p.level));
+      li.addEventListener("mousedown", (e) => { e.preventDefault(); pickPlace(p); });
+      list.append(li);
+    });
+    list.hidden = false;
+    $("question").setAttribute("aria-expanded", "true");
+    $("question").setAttribute("aria-activedescendant", `place-option-${placeActive}`);
+  }
+  async function updatePlaces() {
+    const known = await loadPlaces();
+    const box = $("question"), upto = box.value.slice(0, box.selectionStart);
+    const m = upto.match(/(?:^|\s)@([^\s@]{0,40})$/);
+    if (!m || !known.length) { closePlaces(); return; }
+    const q = fold(m[1]);
+    placeMatches = known.filter((p) => fold(p.name).includes(q))
+      .sort((a, b) => Number(!fold(a.name).startsWith(q)) - Number(!fold(b.name).startsWith(q))).slice(0, 8);
+    if (!placeMatches.length) { closePlaces(); return; }
+    placeAt = upto.length - m[1].length - 1;
+    placeActive = 0;
+    paintPlaces();
+  }
+  function setPlace(p) {
+    placeChoice = p;
+    const chip = $("place-chip");
+    chip.textContent = "";
+    chip.hidden = !p;
+    if (!p) return;
+    const remove = el("button", "", "×");
+    remove.type = "button"; remove.setAttribute("aria-label", `Remove the place ${p.name}`);
+    remove.onclick = () => { setPlace(null); $("question").focus(); };
+    chip.append(el("span", "", `Place: ${p.name} (${p.level})`), remove);
+  }
+  function pickPlace(p) {
+    const box = $("question"), end = box.selectionStart;
+    if (placeAt < 0) return;
+    box.value = box.value.slice(0, placeAt) + p.name + " " + box.value.slice(end);
+    const caret = placeAt + p.name.length + 1;
+    box.setSelectionRange(caret, caret);
+    setPlace(p);
+    closePlaces();
+    box.focus();
+  }
+  $("question").addEventListener("input", updatePlaces);
+  $("question").addEventListener("blur", closePlaces);
+  $("question").addEventListener("keydown", (e) => {
+    if (!$("place-list").hidden && placeMatches.length) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        placeActive = (placeActive + (e.key === "ArrowDown" ? 1 : -1) + placeMatches.length) % placeMatches.length;
+        paintPlaces();
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pickPlace(placeMatches[placeActive]); return; }
+      if (e.key === "Escape") { e.preventDefault(); closePlaces(); return; }
+    }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("ask").requestSubmit(); }
+  });
   $("new-chat").onclick = () => { if (!running) { current = null; paintAll(); $("question").focus(); } };
   $("lock").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -545,7 +766,8 @@
   $("change-cancel").onclick = () => show("app");
   $("sign-out").onclick = async () => {
     await fetch("/api/logout", { method: "POST" }).catch(() => null);
-    chats = []; current = null;
+    chats = []; current = null; places = null;
+    setPlace(null);
     $("thread").textContent = "";
     boot();
   };

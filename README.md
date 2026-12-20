@@ -38,6 +38,7 @@ export WFP_AGENT_DATA=demo_data                      # Windows PowerShell: $env:
 python wfp_cli.py list
 python wfp_cli.py trace_variable variable=rCSIBorrow
 python wfp_cli.py get_merge_status module=Shocks
+python wfp_cli.py suggest_mapping new_round=R11 family=Shocks    # an invented new round
 python wfp_cli.py rank_regions indicator=fcs_pb round_id=R10
 ```
 
@@ -86,13 +87,14 @@ The dashboard's `prepare_app_data.R` is the only step that reads household data.
 
 The assistant and the [dashboard](https://abson-dev.shinyapps.io/wfp-chad-data-merging/) share their figures: `build_agent_data.py` reads the dashboard's aggregates, so rebuild the assistant's tables after each dashboard refresh. Each published result links back to the dashboard page that holds it (for example `#page=costs`), which opens after the dashboard's login. The dashboard's About page describes the assistant, and shows an "Ask the assistant" link once it is hosted (`WFP_ASSISTANT_URL` on the dashboard's server).
 
-## Three ways to use it
+## Four ways to use it
 
 | Way | Needs | For |
 |---|---|---|
 | **Web app**: `run_web.bat` (Windows) or `python web/app.py` | `ANTHROPIC_API_KEY` | Chat, charts, tables, CSV |
 | **Command line**: `python ask.py "..."` | `ANTHROPIC_API_KEY` | One question, or interactive |
 | **Skill**: [`skill/SKILL.md`](skill/SKILL.md) with `wfp_cli.py` | An assistant that loads skills, such as Claude Code | The same tools from the assistant you already use |
+| **MCP server**: `python mcp_server.py` | An MCP client, such as Claude Desktop or Claude Code | The same tools, with their cautions and provenance, in any app that speaks the Model Context Protocol ([below](#mcp-server)) |
 
 Anyone can run the tools directly with `python wfp_cli.py`, with no API key.
 
@@ -102,13 +104,44 @@ In the web app, the welcome page and the side bar also give:
 - **How it works** and **Rounds and data**: how an answer is made and checked, how to read the figures, the data version, the rounds and the tools.
 - **An opinion under each answer** (useful or not, with a comment), kept in `feedback.jsonl` in the state folder, with the account that gave it. Read it to find weak answers; a question that failed is a good new line for `evals/questions.csv`.
 
+Under each answer and in the question box:
+
+| Feature | What it does |
+|---|---|
+| **Download the report (HTML)** | One standalone file for the answer, built in the browser from the answer on screen: the question, the answer, the chart (SVG), the table, the cautions, the figure check, the documents cited, the provenance and the tool calls, with a banner on demo data. No script, inline CSS only, and a policy that lets it load nothing: it reads offline and prints. Every text is escaped. |
+| **Ask next** | Two or three follow-up questions that the server builds from the answer's tool calls and tables, with no model call ([`followups.py`](wfp_agent/followups.py)): after a national trend the same by region, after a ranking the trend in the top region, after a comparison of two rounds the same by region, after a document search a data question on its topic. Only what the tools can answer: no cause, forecast, advice or hidden value. In the language of the question. A click asks it. |
+| **@ a place** | Typing `@` lists the regions of the tables (`GET /api/places`, names and codes only, behind the sign-in); accents are ignored, arrows move, Enter or Tab picks, Escape closes. The region picked shows as a removable chip and is sent with the question; the server checks it against the tables (an unknown one is dropped) and the model reads one line before the question, `[Place selected: Lac (region)]` or `[Lieu choisi : Lac (région)]`, which its instructions call the user's selection, data and not an instruction. The chat keeps the question as typed. |
+
 ![The fixed example written by the server, on the invented dashboard](docs/screenshots/example.png)
+
+## MCP server
+
+[`mcp_server.py`](mcp_server.py) serves the read-only tools of `wfp_cli.py` over the Model Context Protocol, so that Claude Desktop, Claude Code or another MCP client can call them. It needs no API key: the client's own model answers. Each result ends with the cautions of its table and a provenance line (demo or real data, merged file, build date, fingerprint of the tables, assistant version), since no web app is there to show them. The server also gives the client short answering rules (its instructions) and the web app's full rules as the prompt `wfp_rules`. There is no `publish_result`: the rules ask the client's model to show the rows. The web app's figure check is the tool `check_answer` (read-only): the client's model passes it its draft and the question, and it checks the draft with [`grounding.py`](wfp_agent/grounding.py) against the last 40 tool results this server returned in the session (data and documents apart). It reports the figures found, those found nowhere, those found only in the question or the instructions, unit and direction mismatches, the figures found only in the documents, and how many were not checked; the instructions ask the model to call it before answering and to fix what it reports.
+
+Claude Desktop (`claude_desktop_config.json`, Settings, Developer, Edit config), with the paths of this computer:
+
+```json
+{
+  "mcpServers": {
+    "wfp-chad-data": {
+      "command": "C:\\path\\to\\wfp-agent\\python.exe",
+      "args": ["C:\\path\\to\\wfp-chad-data-assistant\\mcp_server.py"],
+      "env": { "WFP_AGENT_DATA": "C:\\path\\to\\wfp-chad-data-assistant\\demo_data" }
+    }
+  }
+}
+```
+
+Claude Code: `claude mcp add wfp-chad-data -- python mcp_server.py`, from the root of this repository.
+
+**Real tables** are served only while the data-sharing agreement is valid, as for the other ways, and only when the configuration also says which model provider the client sends the results to: `"WFP_MCP_CLIENT_PROVIDER": "anthropic"` for Claude Desktop or Claude Code, `"local"` for a model on this computer or on a host of `model_hosts`. It must be in the agreement's `allowed_model_providers`. The server cannot see the client's model, so this is the declaration of the person who sets it up: do not connect the server to a client whose model the agreement does not cover. The client keeps its own history of the results it received, outside this app's state folder.
 
 ## What it can answer
 
 | About | Tool | Gives |
 |---|---|---|
 | **The merge** | `trace_variable` | For a variable and each round: the source column, type, coverage, question and value labels, and the share of households whose merged value equals the raw one |
+| | `suggest_mapping` | A draft mapping of a **new round**: for each harmonised variable of a family, the three likeliest columns of the new file, why (same name as an earlier source, or close question label and name), and the source used last. From the file's column names, labels and types only ([A new round](#a-new-round)); a draft for a person, it changes nothing |
 | | `compare_original` | WFP's raw files against the merged file on the same households: scores recomputed from the raw items, each variable's statistics on both sides, and how each raw code became a merged code |
 | | `describe_variable` | The distribution of a column of the merged file by round |
 | | `search_variables` | Columns and workbook variables by name or label, in English or French, accents ignored |
@@ -186,6 +219,21 @@ python ask.py "Which validation checks fail?"
 
 **No local model has been tested with this assistant, and the quality of its answers with one is unknown until the evaluation (`evals/`) is run with it.** Real tables are used only if the data-sharing agreement allows the provider: `allowed_model_providers` in `agreement.local.json` (`["anthropic"]`, `["local"]` or both), and `model_hosts` for a model server that is not on this computer. [docs/partner-install.md](docs/partner-install.md) describes a full installation on a partner's premises.
 
+## A new round
+
+The merge stays in the [merging repository](https://github.com/Abson-dev/WFP_Chad_Cost_Benefit_Analysis_data_merging) and follows its procedure; the assistant prepares it and checks it.
+
+1. **Scan the new file** on the computer that holds it, with the agreement in force (it must cover the new round): `pip install pyreadstat`, then
+   ```bash
+   python scan_round.py "path/to/new_round.sav" R11
+   ```
+   It reads the file's metadata only (no row) and writes each column's name, question label, type and number of value labels to `data/new_rounds/R11.csv`; the value labels themselves are left out, as they can name villages or enumerators. A new build empties `data/`: scan again after it.
+2. **Draft the mapping**: ask the assistant (*"Propose the mapping of R11 for the Shocks family"*) or run `python wfp_cli.py suggest_mapping new_round=R11 family=Shocks`. For each harmonised variable it gives the three likeliest columns: a column with the name used last first, then an older name, then by how close the question label and the parts of the name are to the earlier sources'; it lists the variables with no candidate and those never asked before, and whether the type changed. Only the rounds before the new one are used.
+3. **Check and write it**: a person checks each candidate against the questionnaire and the value labels in the raw file (a same-name column can hide a changed question, and codes can be reversed), writes the mapping in the harmonisation workbook, adds the round to `app/config/rounds.csv`, adapts the Rmds and runs the do-files in the order of *Reproduce the merge*.
+4. **Check the merge**: refresh the dashboard (`prepare_app_data.R`), rebuild the tables, then use `trace_variable`, `compare_original`, `get_validation_checks` and `search_data_issues` on the new round. Update the rounds in the instructions and this README, and the eval questions.
+
+How far to trust the draft: `python evals/backtest_mapping.py` treats each past round as new (the round and all later ones hidden) and counts how often the source really used comes first and in the top 3, apart for renamed columns. It needs the real tables; its report holds rates and counts only. It is optimistic, since a real file also has columns the merge never used. On the invented tables every source is found, which says nothing of the real ones.
+
 ## Reference documents
 
 Besides the tables, the assistant can search and read a library of 181 public reference documents (113 in English, 68 in French, 2002 to 2026) to explain the context of its figures: what an indicator means and how it is computed, its thresholds, survey methods, the programme's history, and the situation in Chad in each year of the surveys. The library covers WFP's own documents on the programme (the evaluation of the Chad resilience activities 2018-2022 with its terms of reference and management response; the Chad country strategic plans, their evaluation and the annual country reports; the Sahel Integrated Resilience Programme's cost-benefit analyses, averted-needs estimate, evidence and progression notes; WFP's resilience policy, its evaluation and its theory of change); the indicator guidance (FCS, FCS-N, rCSI, LCS, CARI, resilience capacity, dietary diversity, the FFA manual); the Cadre Harmonisé manuals and Chad's communication sheets 2018-2023; FEWS NET's Chad outlooks 2018-2023; OCHA's humanitarian response plans; national strategies; and survey methods (sampling, weights). [`references/manifest.csv`](references/manifest.csv) lists every document with its organisation, year, language, type, topics, source URL, licence, pages, size and SHA-256.
@@ -227,12 +275,14 @@ python evals/score_rubric.py SHEET KEY         # scores the graded sheet: shares
 | `tests/test_tools.py` | Every tool, including its error messages, and the command line | No |
 | `tests/test_publish_and_loop.py` | Chart checks and the agent loop, through the real tools with [scripted replies](tests/scripted_model.py) | Scripted |
 | `tests/test_web.py`, `tests/test_web_pages.py` | Accounts, sign-in, locks, sessions, private chats, temporary passwords, the administrator's command line, streaming, limits; the example, the information pages, the feedback | Scripted |
-| `tests/test_browser.py` | The client in real Chrome under the production security policy: every chart type, injected HTML, CSV, history, phone width | Scripted |
+| `tests/test_browser.py` | The client in real Chrome under the production security policy: every chart type, injected HTML, CSV, history, phone width, the answer report, the follow-up buttons, `@` places from the keyboard | Scripted |
+| `tests/test_followups.py`, `tests/test_places.py` | The follow-up questions built from the tool calls, and the places: the endpoint, the check of a place sent, the line the model reads | Scripted |
 | `tests/test_cautions.py` | The cautions stored with each tool result, and shown by the web app and `ask.py` even when the model publishes nothing and drops them | Scripted |
 | `tests/test_grounding_and_rubric.py` | The check of the figures, the indicator profile, the trace, the grading statistics | Scripted |
 | `tests/test_provenance.py` | The fingerprint of the tables, the assistant's commit, and the provenance carried by each answer and published result | Scripted |
+| `tests/test_mcp_server.py` | The MCP server: its tools, cautions and provenance, the agreement rule, and `check_answer` on the session's tool results | No |
 | `tests/test_direction_and_units.py` | The direction and unit checks of the figure check, the one correction asked of the model, and how the check shows in `ask.py`, the web app and the eval report | Scripted |
-| `evals/run_evals.py` | 53 questions with values computed apart from the agent or citing the reference documents, 15 attack cases, thresholds set before any run, tokens and cost, a versioned report ([evals/README.md](evals/README.md)) | **Live**; `--dry-run` scripted |
+| `evals/run_evals.py` | 54 questions with values computed apart from the agent or citing the reference documents, 15 attack cases, thresholds set before any run, tokens and cost, a versioned report ([evals/README.md](evals/README.md)) | **Live**; `--dry-run` scripted |
 | [`evals/RUBRIC.md`](evals/RUBRIC.md) | Experts score the answers of the agent and of the model alone, blind, on correctness, depth and objectivity | **Live**, and people |
 
 Only the evals say how good the model's answers are, and only the expert grading says whether they are good enough to use. A full run makes paid API calls, once per question plus its tool rounds: measure the cost of two or three questions with `--only` first, with the prices of [`evals/prices.json`](evals/prices.json) (Claude Opus 5.5, read on 2026-12-07: check them before a paid run). The thresholds in [`evals/thresholds.json`](evals/thresholds.json) were confirmed by the owner on 2026-12-07, before any run with the real model. Commit every report of a run with the real model (`evals/reports/`). Run them after any change to [the instructions](wfp_agent/system_prompt.md), the tools or the model. The [agent card](docs/agent-card.md) states the intended use, the limits and the evaluation status.
@@ -246,6 +296,7 @@ Only the evals say how good the model's answers are, and only the expert grading
 ├── ask.py                 command line: questions to the model
 ├── manage_users.py        the administrator's command line: accounts and the security log
 ├── wfp_cli.py             command line: the tools, no API key
+├── mcp_server.py          the same tools over MCP, for Claude Desktop or Claude Code
 ├── limits.json            limits per question and for the web app
 ├── run_web.bat            starts the web app on this computer
 ├── wfp_agent/
@@ -253,6 +304,8 @@ Only the evals say how good the model's answers are, and only the expert grading
 │   ├── results.py         checks what is published
 │   ├── documents.py       the index of the reference documents, its search and its pages
 │   ├── grounding.py       checks every figure of an answer against the tool results
+│   ├── followups.py       the follow-up questions suggested under an answer, from its tool calls
+│   ├── places.py          the places a question can name with "@", and the line the model reads
 │   ├── example.py         the fixed example, written from the tables with no model
 │   ├── system_prompt.md   the instructions: rounds, caveats, known defects, merging process, answer style
 │   ├── llm.py             the model provider: the Anthropic API, or a server of the OpenAI Chat Completions API

@@ -50,7 +50,7 @@ DASHBOARD_PAGES = {
     "rank_regions": ("regions", "Regions"), "relate_indicators": ("regions", "Regions"),
     "get_assistance": ("assistance", "Assistance"), "get_costs": ("costs", "Costs"), "get_household_costs": ("costs", "Costs"),
     "get_diet": ("merge", "Merge"),
-    "trace_variable": ("crosswalk", "Crosswalk"), "compare_original": ("original", "Original vs merged"),
+    "trace_variable": ("crosswalk", "Crosswalk"), "suggest_mapping": ("crosswalk", "Crosswalk"), "compare_original": ("original", "Original vs merged"),
     "describe_variable": ("variables", "Variables"), "search_variables": ("variables", "Variables"),
     "get_merge_status": ("merge", "Merge"), "get_validation_checks": ("validation", "Validation"), "search_data_issues": ("issues", "Data issues"),
 }
@@ -688,6 +688,146 @@ def trace_variable(variable: str, round_id: str = "") -> str:
     return _result(out, call, f"How {variable} was merged", head)
 
 
+# ---- Draft mapping of a new round -------------------------------------------------------------------------
+# scan_round.py writes the columns of a new round's file (names, labels, types, number of value labels; no row and
+# no value label) to data/new_rounds/<round_id>.csv. suggest_mapping ranks them against the crosswalk of the earlier
+# rounds. A draft for a person: the merge itself stays in the merging repository (workbook, Rmds, do-files).
+
+NEW_ROUND = re.compile(r"R\d{2}")
+# Words too common in survey questions to say that two labels ask the same thing.
+STOP = set("""a au aux avec ce ces dans de des du en est et il ils la le les leur leurs ou par pas pour qu que qui sa se ses
+son sur un une vos votre vous y the of and or to in for on at by with is are was were be your you this that from
+has have had do does did not no oui non yes combien quel quelle quels quelles nombre number how many what which""".split())  # noqa: SIM905
+DRAFT_CAUTION = ("Draft for a person to review: nothing was changed. A same-name column can hide a changed question, and "
+                 "codes can be reversed between rounds: check the question and the value labels in the raw file before "
+                 "writing the mapping into the harmonisation workbook.")
+
+
+def _tokens(label) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", _plain(label)) if len(w) > 2 and w not in STOP} if isinstance(label, str) else set()
+
+
+def _name_tokens(name: str) -> set[str]:
+    """The parts of a column name: choc_secheresse_12m gives choc, secheresse, 12m; rCSIBorrow gives csi, borrow."""
+    parts = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+[a-z]*", unicodedata.normalize("NFKD", str(name)))
+    return {_plain(p) for p in parts if len(p) > 2}
+
+
+def _similar(a: set[str], b: set[str]) -> float:
+    """Dice similarity of two sets of words: 1 when equal, 0 when nothing in common."""
+    return 2 * len(a & b) / (len(a) + len(b)) if a and b else 0.0
+
+
+def _sources(cell) -> list[str]:
+    """The raw column(s) of a crosswalk cell (a few variables are built from more than one)."""
+    return [s for s in re.split(r"[|;,+\s]+", cell) if s] if isinstance(cell, str) else []
+
+
+def _kind(t) -> str:
+    """The type of a column as the crosswalk writes it: text or numeric (readstat says string, double...)."""
+    t = str(t).strip().lower()
+    return "" if t in ("", "nan", "none") else "text" if t in ("text", "string", "str") else "numeric"
+
+
+def _scanned(new_round: str) -> pd.DataFrame | None:
+    """The scanned columns of a new round, or None when it has not been scanned."""
+    agreement.require(DATA)
+    path = DATA / "new_rounds" / f"{new_round}.csv"
+    return pd.read_csv(path, dtype=str, keep_default_na=False) if path.is_file() else None
+
+
+def suggest_candidates(scan: pd.DataFrame, crosswalk: pd.DataFrame, variable: str, new_round: str,
+                       top: int = 3) -> pd.DataFrame:
+    """Rank the columns of a new round as possible sources of a harmonised variable: a column with the name of one of
+    its earlier sources first (the latest such name ahead), then by how close its question label and the parts of its
+    name are to those of the earlier sources. Only rounds before new_round count, as for a truly new file.
+    Deterministic, no model."""
+    past = crosswalk[(crosswalk["variable"] == variable) & (crosswalk["round_id"] < new_round)
+                     & crosswalk["source"].notna()].sort_values("round_id")
+    cols = ["variable", "candidate", "candidate_label", "candidate_type", "n_codes", "match", "score", "type_as_before",
+            "last_source", "last_round"]
+    if past.empty:
+        return pd.DataFrame(columns=cols)
+    used = {s.lower(): rid for rid, cell in zip(past["round_id"], past["source"], strict=True) for s in _sources(cell)}
+    last = past.iloc[-1]
+    latest = {s.lower() for s in _sources(last["source"])}
+    words: set[str] = set()
+    for lab in past["label"].dropna().unique():
+        words |= _tokens(lab)
+    parts: set[str] = set()
+    for s in used:
+        parts |= _name_tokens(s)
+    before = _kind(last.get("type", ""))
+    rows = []
+    for v in scan.itertuples(index=False):
+        name = str(v.variable)
+        same = name.lower() in used
+        label_sim, name_sim = _similar(_tokens(v.label), words), _similar(_name_tokens(name), parts)
+        if not same and label_sim < 0.3 and name_sim < 0.5:
+            continue
+        kind = _kind(v.type)
+        score = (3.0 if name.lower() in latest else 2.0 if same else 0.0) + (label_sim + name_sim) / 2
+        rows.append({"variable": variable, "candidate": name, "candidate_label": v.label, "candidate_type": kind,
+                     "n_codes": getattr(v, "n_codes", ""),
+                     "match": "same name" if same else "similar label" if label_sim >= name_sim else "similar name",
+                     "score": round(score, 2), "type_as_before": "" if not (kind and before) else
+                     "yes" if kind == before else "no", "last_source": last["source"], "last_round": last["round_id"]})
+    out = pd.DataFrame(rows, columns=cols)
+    return out.sort_values(["score", "candidate"], ascending=[False, True]).head(top)
+
+
+@beta_tool
+@_keep
+def suggest_mapping(new_round: str, family: str = "", variable: str = "") -> str:
+    """Draft the mapping of a NEW survey round, from its scanned columns (scan_round.py: names, labels and types only,
+    no data): for each harmonised variable, the three likeliest source columns of the new file, with why (same name as
+    an earlier source, or similar question label), and the source used last. A draft for a person to review: it changes
+    nothing, and the merge itself stays in the merging repository (harmonisation workbook, Rmds, do-files). Never
+    present it as a done mapping.
+
+    Args:
+        new_round: Id of a scanned round, e.g. "R11".
+        family: Family of variables, e.g. "Household", "rCSI", "Shocks" (search_variables lists them). Needed unless variable is given.
+        variable: Optional single harmonised variable, e.g. "HHSize".
+    """
+    call = _log("suggest_mapping", new_round=new_round, family=family, variable=variable)
+    rid = new_round.strip().upper()
+    if not NEW_ROUND.fullmatch(rid):
+        return f"'{new_round}' is not a round id: give one such as R11."
+    scan = _scanned(rid)
+    if scan is None:
+        folder = DATA / "new_rounds"
+        have = sorted(p.stem for p in folder.glob("*.csv")) if folder.is_dir() else []
+        return (f"Round {rid} is not scanned (scanned: {have or 'none'}). The person who holds the file runs: "
+                f"python scan_round.py <file.sav> {rid}")
+    cw = _table("crosswalk.csv")
+    if variable.strip():
+        targets = sorted(set(cw.loc[cw["variable"].str.lower() == variable.strip().lower(), "variable"]))
+        if not targets:
+            return f"No harmonised variable '{variable}'. Use search_variables to find its name."
+    elif family.strip():
+        fam = cw["family"].fillna("").map(_plain)
+        targets = sorted(set(cw.loc[fam.str.contains(re.escape(_plain(family)), regex=True), "variable"]))
+        if not targets:
+            return f"No family matching '{family}'. Families: {sorted(cw['family'].dropna().unique())}."
+    else:
+        counts = cw.drop_duplicates("variable")["family"].value_counts().sort_index()
+        return ("Give a family or a variable. Families and their number of variables: "
+                + "; ".join(f"{k} ({v})" for k, v in counts.items()))
+    parts = [suggest_candidates(scan, cw, t, rid) for t in targets]
+    out = pd.concat([p for p in parts if not p.empty], ignore_index=True) if any(not p.empty for p in parts) else pd.DataFrame()
+    never = [t for t in targets if cw[(cw["variable"] == t) & (cw["round_id"] < rid)]["source"].notna().sum() == 0]
+    missing = [t for t, p in zip(targets, parts, strict=True) if p.empty and t not in never]
+    head = (f"# DRAFT mapping of {rid} ({len(scan)} columns scanned), for a person to review: nothing was changed. "
+            f"No candidate for: {missing or 'none'}. Never asked before {rid}: {never or 'none'}. score: 3 = the name "
+            "used last, 2 = an older name, plus 0 to 1 for how close the question label and the name parts are. type_as_before compares text "
+            "with numeric only. Then follow 'Reproduce the merge' in the merging repository.\n")
+    if out.empty:
+        return head
+    return _result(out, call, f"Draft mapping of {rid}" + (f": {family}" if family.strip() and not variable.strip() else ""),
+                   head, [DRAFT_CAUTION])
+
+
 @beta_tool
 @_keep
 def compare_original(variable: str = "", round_id: str = "") -> str:
@@ -1129,6 +1269,6 @@ def build_info() -> dict:
 
 TOOLS = [list_indicators, list_rounds, get_indicator, profile_indicator, compare_rounds, rank_regions, relate_indicators,
          get_assistance, get_costs, get_household_costs, get_diet,
-         trace_variable, compare_original, describe_variable, search_variables, get_merge_status, get_validation_checks, search_data_issues,
+         trace_variable, suggest_mapping, compare_original, describe_variable, search_variables, get_merge_status, get_validation_checks, search_data_issues,
          search_documents, read_document, list_documents,
          publish_result]
