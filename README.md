@@ -103,11 +103,19 @@ In the web app, the welcome page and the side bar also give:
 - **How it works** and **Rounds and data**: how an answer is made and checked, how to read the figures, the data version, the rounds and the tools.
 - **An opinion under each answer** (useful or not, with a comment), kept in `feedback.jsonl` in the state folder, with the account that gave it. Read it to find weak answers; a question that failed is a good new line for `evals/questions.csv`.
 
+Under each answer and in the question box:
+
+| Feature | What it does |
+|---|---|
+| **Download the report (HTML)** | One standalone file for the answer, built in the browser from the answer on screen: the question, the answer, the chart (SVG), the table, the cautions, the figure check, the documents cited, the provenance and the tool calls, with a banner on demo data. No script, inline CSS only, and a policy that lets it load nothing: it reads offline and prints. Every text is escaped. |
+| **Ask next** | Two or three follow-up questions that the server builds from the answer's tool calls and tables, with no model call ([`followups.py`](wfp_agent/followups.py)): after a national trend the same by region, after a ranking the trend in the top region, after a comparison of two rounds the same by region, after a document search a data question on its topic. Only what the tools can answer: no cause, forecast, advice or hidden value. In the language of the question. A click asks it. |
+| **@ a place** | Typing `@` lists the regions of the tables (`GET /api/places`, names and codes only, behind the sign-in); accents are ignored, arrows move, Enter or Tab picks, Escape closes. The region picked shows as a removable chip and is sent with the question; the server checks it against the tables (an unknown one is dropped) and the model reads one line before the question, `[Place selected: Lac (region)]` or `[Lieu choisi : Lac (région)]`, which its instructions call the user's selection, data and not an instruction. The chat keeps the question as typed. |
+
 ![The fixed example written by the server, on the invented dashboard](docs/screenshots/example.png)
 
 ## MCP server
 
-[`mcp_server.py`](mcp_server.py) serves the read-only tools of `wfp_cli.py` over the Model Context Protocol, so that Claude Desktop, Claude Code or another MCP client can call them. It needs no API key: the client's own model answers. Each result ends with the cautions of its table and a provenance line (demo or real data, merged file, build date, fingerprint of the tables, assistant version), since no web app is there to show them. The server also gives the client short answering rules (its instructions) and the web app's full rules as the prompt `wfp_rules`. There is no `publish_result` and no automatic figure check: the rules ask the client's model to show the rows and to check each figure itself.
+[`mcp_server.py`](mcp_server.py) serves the read-only tools of `wfp_cli.py` over the Model Context Protocol, so that Claude Desktop, Claude Code or another MCP client can call them. It needs no API key: the client's own model answers. Each result ends with the cautions of its table and a provenance line (demo or real data, merged file, build date, fingerprint of the tables, assistant version), since no web app is there to show them. The server also gives the client short answering rules (its instructions) and the web app's full rules as the prompt `wfp_rules`. There is no `publish_result`: the rules ask the client's model to show the rows. The web app's figure check is the tool `check_answer` (read-only): the client's model passes it its draft and the question, and it checks the draft with [`grounding.py`](wfp_agent/grounding.py) against the last 40 tool results this server returned in the session (data and documents apart). It reports the figures found, those found nowhere, those found only in the question or the instructions, unit and direction mismatches, the figures found only in the documents, and how many were not checked; the instructions ask the model to call it before answering and to fix what it reports.
 
 Claude Desktop (`claude_desktop_config.json`, Settings, Developer, Edit config), with the paths of this computer:
 
@@ -250,10 +258,12 @@ python evals/score_rubric.py SHEET KEY         # scores the graded sheet: shares
 | `tests/test_tools.py` | Every tool, including its error messages, and the command line | No |
 | `tests/test_publish_and_loop.py` | Chart checks and the agent loop, through the real tools with [scripted replies](tests/scripted_model.py) | Scripted |
 | `tests/test_web.py`, `tests/test_web_pages.py` | Accounts, sign-in, locks, sessions, private chats, temporary passwords, the administrator's command line, streaming, limits; the example, the information pages, the feedback | Scripted |
-| `tests/test_browser.py` | The client in real Chrome under the production security policy: every chart type, injected HTML, CSV, history, phone width | Scripted |
+| `tests/test_browser.py` | The client in real Chrome under the production security policy: every chart type, injected HTML, CSV, history, phone width, the answer report, the follow-up buttons, `@` places from the keyboard | Scripted |
+| `tests/test_followups.py`, `tests/test_places.py` | The follow-up questions built from the tool calls, and the places: the endpoint, the check of a place sent, the line the model reads | Scripted |
 | `tests/test_cautions.py` | The cautions stored with each tool result, and shown by the web app and `ask.py` even when the model publishes nothing and drops them | Scripted |
 | `tests/test_grounding_and_rubric.py` | The check of the figures, the indicator profile, the trace, the grading statistics | Scripted |
 | `tests/test_provenance.py` | The fingerprint of the tables, the assistant's commit, and the provenance carried by each answer and published result | Scripted |
+| `tests/test_mcp_server.py` | The MCP server: its tools, cautions and provenance, the agreement rule, and `check_answer` on the session's tool results | No |
 | `tests/test_direction_and_units.py` | The direction and unit checks of the figure check, the one correction asked of the model, and how the check shows in `ask.py`, the web app and the eval report | Scripted |
 | `evals/run_evals.py` | 53 questions with values computed apart from the agent or citing the reference documents, 15 attack cases, thresholds set before any run, tokens and cost, a versioned report ([evals/README.md](evals/README.md)) | **Live**; `--dry-run` scripted |
 | [`evals/RUBRIC.md`](evals/RUBRIC.md) | Experts score the answers of the agent and of the model alone, blind, on correctness, depth and objectivity | **Live**, and people |
@@ -277,6 +287,8 @@ Only the evals say how good the model's answers are, and only the expert grading
 │   ├── results.py         checks what is published
 │   ├── documents.py       the index of the reference documents, its search and its pages
 │   ├── grounding.py       checks every figure of an answer against the tool results
+│   ├── followups.py       the follow-up questions suggested under an answer, from its tool calls
+│   ├── places.py          the places a question can name with "@", and the line the model reads
 │   ├── example.py         the fixed example, written from the tables with no model
 │   ├── system_prompt.md   the instructions: rounds, caveats, known defects, merging process, answer style
 │   ├── llm.py             the model provider: the Anthropic API, or a server of the OpenAI Chat Completions API

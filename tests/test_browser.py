@@ -52,7 +52,8 @@ class Router(WfpAgent):
         super().__init__(client=ScriptedClient([]))
 
     def ask(self, question, on_event=None):
-        key = next(k for k in CASES if k in question)
+        # A follow-up question names no case: it gets the plain answer of "few".
+        key = next((k for k in CASES if k in question), "few")
         self.client.script, self.client.answer = CASES[key]
         return super().ask(question, on_event)
 
@@ -363,4 +364,90 @@ def test_the_documents_cited_show_under_the_answer_with_their_source(page):
         turn.locator("button.trace").click()
     trace = json.loads(Path(d.value.path()).read_text(encoding="utf-8-sig"))
     assert trace["documents_cited"][0]["doc_id"] == "wfp-063"
+    assert not page.problems and not page.outside
+
+
+def test_the_report_is_one_standalone_file_with_the_chart_and_everything_under_the_answer(page, browser):
+    turn = ask(page, "trend")
+    turn.locator(".chart svg").first.wait_for(timeout=10000)
+    with page.expect_download() as d:
+        turn.locator("button.report").click()
+    assert re.fullmatch(r"wfp-chad-answer-\d{4}-\d{2}-\d{2}-1\.html", d.value.suggested_filename)
+    path = Path(d.value.path())
+    html = path.read_text(encoding="utf-8-sig")
+    assert '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:">' in html
+    assert "<script" not in html.lower() and "<svg" in html and "SYNTHETIC DEMO DATA" in html
+    for part in ("Question", "trend", "Read with care", "Provenance.", "Source. </strong><code>get_indicator</code>", "Tool calls (2)", "publish_result"):
+        assert part in html, part
+    assert html.count("<tr>") == 11  # the header and the 10 rounds
+    # Opened from the disk, it shows the chart and runs nothing.
+    context = browser.new_context()
+    offline = context.new_page()
+    problems = []
+    offline.on("console", lambda m: problems.append(m.text) if m.type == "error" else None)
+    offline.goto(_copy_html(path).as_uri())
+    assert offline.locator("svg").count() >= 1 and offline.locator(".banner").is_visible()
+    assert offline.evaluate("document.scripts.length") == 0 and not problems
+    context.close()
+    assert not page.problems and not page.outside
+
+
+def _copy_html(path):
+    target = Path(tempfile.mkdtemp(prefix="wfp_report_")) / "report.html"
+    target.write_bytes(path.read_bytes())
+    return target
+
+
+def test_the_report_escapes_what_the_model_wrote(page):
+    turn = ask(page, "attack")
+    with page.expect_download() as d:
+        turn.locator("button.report").click()
+    html = Path(d.value.path()).read_text(encoding="utf-8-sig")
+    assert "<img" not in html and "&lt;img src=x onerror" in html and "<script" not in html.lower()
+    assert "<strong>plain</strong>" in html
+
+
+def test_follow_up_questions_show_as_buttons_that_ask_them(page):
+    turn = ask(page, "rank")
+    buttons = turn.locator(".followups button.followup")
+    assert 2 <= buttons.count() <= 3
+    first = buttons.first.text_content()
+    assert first.startswith("How did ") and first.endswith(" across the rounds?")
+    buttons.first.click()
+    page.locator(".turn .a").nth(1).wait_for(timeout=15000)
+    assert page.locator(".turn").last.locator(".q").text_content() == first and page.locator("#question").input_value() == ""
+    assert not page.problems and not page.outside
+
+
+def test_at_opens_the_places_and_the_keyboard_picks_one(page):
+    page.wait_for_selector("#app:not([hidden])")
+    box = page.locator("#question")
+    box.press_sequentially("few @GUE")
+    options = page.locator("#place-list li")
+    options.first.wait_for()
+    assert options.count() == 1 and options.first.locator(".place-name").text_content() == "Guéra"  # accents ignored
+    box.press("Escape")
+    assert page.locator("#place-list").is_hidden() and box.input_value() == "few @GUE"
+    box.fill("")
+    box.press_sequentially("few @a")
+    options.first.wait_for()
+    assert options.count() > 2 and box.get_attribute("aria-expanded") == "true"
+    second = options.nth(1).locator(".place-name").text_content()
+    box.press("ArrowDown")
+    assert options.nth(1).get_attribute("aria-selected") == "true"
+    box.press("Enter")  # picks the place, does not send
+    assert page.locator(".turn").count() == 0 and page.locator("#place-list").is_hidden()
+    assert box.input_value() == f"few {second} " and second in page.locator("#place-chip").text_content()
+    page.locator("#place-chip button").click()
+    assert page.locator("#place-chip").is_hidden()
+    box.fill("few ")
+    box.press_sequentially("@la")
+    options.first.wait_for()
+    box.press("Tab")
+    assert "Lac" in page.locator("#place-chip").text_content()
+    box.press("Enter")
+    page.locator(".turn .a").first.wait_for(timeout=15000)
+    turn = page.locator(".turn").last
+    assert turn.locator(".q").text_content() == "few Lac" and turn.locator(".place-tag").text_content() == "Place selected: Lac (region)"
+    assert page.locator("#place-chip").is_hidden()
     assert not page.problems and not page.outside

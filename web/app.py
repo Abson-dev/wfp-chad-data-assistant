@@ -32,7 +32,7 @@ sys.path.insert(0, str(AGENT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from accounts import AccountError, Accounts, default_state  # noqa: E402
 
-from wfp_agent import agreement, llm, tools  # noqa: E402
+from wfp_agent import agreement, followups, llm, places, tools  # noqa: E402
 
 STATIC = Path(__file__).with_name("static")
 # Accounts, chats, daily counts, feedback and the security log stay on this computer, never in the repository
@@ -47,6 +47,8 @@ CSP = "; ".join(["default-src 'self'", "script-src 'self'", "style-src 'self' 'u
 class Chat(BaseModel):
     question: str
     chat_id: str | None = None
+    # What the person picked in the question box, e.g. {"place": "lac"}; checked against the tables' places.
+    context: dict[str, object] | None = None
 
 
 class Login(BaseModel):
@@ -216,6 +218,15 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
         turn["at"] = datetime.now(UTC).isoformat(timespec="seconds")
         return {"chat_id": accounts.add_turn(u, None, turn), "turn": turn}
 
+    @app.get("/api/places")
+    def places_list(request: Request):
+        """The places a question can name with "@": names and codes of the regions of the tables, never a value."""
+        user_of(request)
+        try:
+            return {"places": places.known()}
+        except FileNotFoundError:
+            return {"places": []}
+
     # ---- Chats -----------------------------------------------------------------------------------------------
 
     @app.get("/api/chats")
@@ -263,6 +274,8 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
             raise HTTPException(400, f"Ask a question of 1 to {tools.LIMITS['max_question_chars']} characters.")
         if body.chat_id and accounts.chat(u, body.chat_id) is None:
             raise HTTPException(404, "No such chat.")
+        # A place that the tables do not know is dropped, never echoed.
+        place = places.find((body.context or {}).get("place"))
         if not busy.acquire(blocking=False):
             raise HTTPException(429, "Another question is running. Try again in a moment.")
         if refusal := accounts.take_question(u):
@@ -272,15 +285,20 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
 
         def work():
             turn = {"question": question, "at": datetime.now(UTC).isoformat(timespec="seconds")}
+            if place:
+                turn["place"] = place
             try:
                 agent = agent_factory()
                 # The history comes from the server's copy of the chat, not from the browser.
                 agent.history = accounts.history(u, body.chat_id)
                 agent.earlier_cautions = accounts.last_cautions(u, body.chat_id)
-                a = agent.ask(question, on_event=events.put)
+                # The model reads the chosen place on a line of its own before the question; the chat keeps the
+                # person's own words.
+                a = agent.ask(places.prefixed(question, place), on_event=events.put)
                 turn.update(text=a.text, published=a.published, tool_calls=a.tool_calls, input_tokens=a.input_tokens,
                             output_tokens=a.output_tokens, refused=a.refused, grounding=a.grounding, provenance=a.provenance,
-                            tool_outputs=a.tool_outputs, cautions=a.cautions, documents_cited=a.documents_cited)
+                            tool_outputs=a.tool_outputs, cautions=a.cautions, documents_cited=a.documents_cited,
+                            followups=suggest(question, a))
                 turn = json.loads(json.dumps(turn, ensure_ascii=False, default=str))
                 chat_id = accounts.add_turn(u, body.chat_id, turn)
                 events.put({"type": "answer", "chat_id": chat_id, **turn})
@@ -302,6 +320,17 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app
+
+
+def suggest(question: str, a) -> list[str]:
+    """Follow-up questions built from the answer's tool calls and tables (followups.py, no model call); none after a
+    refusal. A failure here never costs the answer its text."""
+    if a.refused or not a.tool_calls:
+        return []
+    try:
+        return followups.build(question, a.tool_calls, tools.RESULTS)
+    except Exception:  # suggestions are optional
+        return []
 
 
 def friendly_error(e: Exception) -> str:

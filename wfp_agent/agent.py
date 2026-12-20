@@ -42,7 +42,7 @@ class Answer:
     published: dict | None = None
     # Which figures of the answer were found in the tool results, and whether a stated change or a unit contradicts
     # them (grounding.check). "corrected": the model rewrote its answer once after the check found a mismatch.
-    grounding: dict = field(default_factory=lambda: {"checked": 0, "skipped": 0, "unverified": [], "from_question": [],
+    grounding: dict = field(default_factory=lambda: {"checked": 0, "skipped": 0, "verified": [], "unverified": [], "from_question": [],
                                                      "unit_mismatch": [], "unit_unchecked": 0, "direction_mismatch": [],
                                                      "from_documents": [], "documents_checked": 0, "ok": True})
     # What produced the answer (provenance()): model, assistant version and commit, data version and fingerprint, demo
